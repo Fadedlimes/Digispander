@@ -64,8 +64,9 @@ int loadModulePlugins(const std::string& dir) {
 #if defined(_WIN32)
         void* h = LoadLibraryA(path.c_str());
         if (h == nullptr) continue;
-        auto create = reinterpret_cast<CreateFn>(GetProcAddress(h, "createExpanderModule"));
-        auto id = reinterpret_cast<IdFn>(GetProcAddress(h, "expanderModuleId"));
+        const HMODULE mod = static_cast<HMODULE>(h);
+        auto create = reinterpret_cast<CreateFn>(GetProcAddress(mod, "createExpanderModule"));
+        auto id = reinterpret_cast<IdFn>(GetProcAddress(mod, "expanderModuleId"));
 #else
         void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (h == nullptr) {
@@ -80,7 +81,7 @@ int loadModulePlugins(const std::string& dir) {
 #if !defined(_WIN32)
             dlclose(h);
 #else
-            FreeLibrary(h);
+            FreeLibrary(static_cast<HMODULE>(h));
 #endif
             continue;
         }
