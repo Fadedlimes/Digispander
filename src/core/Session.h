@@ -47,6 +47,7 @@ struct Session {
     bool usbSend = true;
     std::string audioDevice;   // empty = default; JuceAudioIO output device name
     std::string midiDevice;    // empty = AUTO (Digitakt); "ALL" or a device identifier
+    int palette = 0;           // 0=ICE 1=AMBER 2=MINT 3=PAPER 4=MONO
 
     void reset();
 };

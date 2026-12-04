@@ -79,9 +79,39 @@ void ExpanderEditor::vline(int x, int y, int h) { for (int i = 0; i < h; ++i) px
 
 void ExpanderEditor::bar(int x, int y, int w, int h, float value01) {
     value01 = std::clamp(value01, 0.0f, 1.0f);
-    rect(x, y, w, h);
+    chamfer(x, y, w, h);
+    dither(x + 1, y + 1, w - 2, h - 2, 25);  // subtle 25% track
     const int fill = static_cast<int>(value01 * (w - 2));
     for (int i = 0; i < fill; ++i) { hline(x + 1 + i, y + 1, 1); vline(x + 1 + i, y + 1, h - 2); }
+}
+
+void ExpanderEditor::chamfer(int x, int y, int w, int h) {
+    // 1px-clipped corners (rounded 1-bit frame).
+    hline(x + 1, y, w - 2); hline(x + 1, y + h - 1, w - 2);
+    vline(x, y + 1, h - 2); vline(x + w - 1, y + 1, h - 2);
+    px(x, y); px(x + w - 1, y); px(x, y + h - 1); px(x + w - 1, y + h - 1);
+}
+
+void ExpanderEditor::dither(int x, int y, int w, int h, int level) {
+    static const int kBayer[4][4] = {
+        {0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}
+    };
+    const int thr = (level == 50) ? 8 : 4;  // 50% or 25%
+    for (int yy = y; yy < y + h; ++yy)
+        for (int xx = x; xx < x + w; ++xx)
+            if (kBayer[yy & 3][xx & 3] < thr) px(xx, yy);
+}
+
+void ExpanderEditor::shadow(int x, int y, int w, int h) {
+    // 2px offset dithered drop-shadow behind modals.
+    dither(x + 2, y + 2, w, h, 50);
+}
+
+void ExpanderEditor::clearBox(int x, int y, int w, int h) {
+    for (int yy = y; yy < y + h; ++yy)
+        for (int xx = x; xx < x + w; ++xx)
+            if (xx >= 0 && xx < kVW && yy >= 0 && yy < kVH)
+                fb_[static_cast<size_t>(yy) * kVW + static_cast<size_t>(xx)] = false;
 }
 
 void ExpanderEditor::text(int x, int y, const juce::String& s, int scale) {
@@ -141,6 +171,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
+        case H_PAL: session_.palette = (session_.palette + 1) % 5; break;
         case H_USB: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
         case H_CCBANK: {
             session_.ccBank ^= 1;
@@ -274,8 +305,9 @@ void ExpanderEditor::drawPresetBrowser() {
         }
     };
     const int bx = 26, by = 22, bw = 268, bh = 196;
-    R(bx, by, bw, bh, true);      // solid border block
-    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow inside
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow interior (bg)
     Module* m = engine_.module(selectedChannel_);
     T(bx + 6, by + 6, presetMode_ == 1 ? "SAVE PRESET" : ("PRESETS: " + juce::String(m ? m->id() : "?")), true);
     if (presetMode_ == 1) {
@@ -367,8 +399,9 @@ void ExpanderEditor::drawIoModal() {
         }
     };
     const int bx = 26, by = 22, bw = 268, bh = 196;
-    R(bx, by, bw, bh, true);
-    R(bx + 1, by + 1, bw - 2, bh - 2, false);
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow interior (bg)
     T(bx + 6, by + 6, ioSection_ == 0 ? "AUDIO OUTPUT" : "MIDI INPUT", true);
     const int n = (ioSection_ == 0) ? static_cast<int>(ioAudio_.size())
                                     : static_cast<int>(ioMidi_.size());
@@ -759,14 +792,24 @@ void ExpanderEditor::present(juce::Graphics& g) {
     oy_ = (h - destH_) / 2;
 
     juce::Image::BitmapData data(img_, juce::Image::BitmapData::writeOnly);
-    const juce::uint8 bg = 0x0b, fg = 0xe8;
+    // 2-color OLED palettes: {bgR,bgG,bgB, fgR,fgG,fgB}.
+    static const juce::uint8 kPal[5][6] = {
+        {7,13,23, 216,243,255},    // ICE
+        {17,11,4, 255,184,77},     // AMBER
+        {8,18,14, 158,255,200},    // MINT
+        {239,236,226, 26,25,22},   // PAPER
+        {0,0,0, 255,255,255},      // MONO
+    };
+    const int pal = std::clamp(session_.palette, 0, 4);
+    const juce::uint8* bgc = &kPal[pal][0];
+    const juce::uint8* fgc = &kPal[pal][3];
     for (int y = 0; y < kVH; ++y) {
         juce::uint8* line = data.getLinePointer(y);
         for (int x = 0; x < kVW; ++x) {
-            const juce::uint8 v = fb_[static_cast<size_t>(y) * kVW + x] ? fg : bg;
-            line[x * data.pixelStride] = v;
-            line[x * data.pixelStride + 1] = v;
-            line[x * data.pixelStride + 2] = v;
+            const juce::uint8* c = fb_[static_cast<size_t>(y) * kVW + x] ? fgc : bgc;
+            line[x * data.pixelStride] = c[0];
+            line[x * data.pixelStride + 1] = c[1];
+            line[x * data.pixelStride + 2] = c[2];
         }
     }
     g.setColour(juce::Colours::black);
@@ -943,6 +986,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     else if (kc == 'm' || kc == 'M') handleHit(H_MODULE, 0);
     else if (kc == 'p' || kc == 'P') handleHit(H_PRS, 0);
     else if (kc == 'i' || kc == 'I') handleHit(H_IO, 0);
+    else if (kc == 'o' || kc == 'O') handleHit(H_PAL, 0);
     else if (kc == 'f' || kc == 'F') flw_ = !flw_;
     else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); }
     else if (kc == 'u' || kc == 'U') { usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; }
@@ -987,9 +1031,10 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         addHit(tx, 13, 36, 9, H_TAB, i);
     }
     // CC focus / FLW / help toggles on the right of the tab row
-    text(196, 15, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(194, 13, 48, 9, H_CCFOCUS, 0);
-    text(246, 15, flw_ ? "FLW+" : "FLW-"); addHit(244, 13, 30, 9, H_FLW, 0);
-    text(300, 15, "?"); addHit(298, 13, 10, 9, H_HELP, 0);
+    text(194, 15, "PAL"); addHit(192, 13, 24, 9, H_PAL, 0);
+    text(220, 15, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(218, 13, 48, 9, H_CCFOCUS, 0);
+    text(270, 15, flw_ ? "FLW+" : "FLW-"); addHit(268, 13, 30, 9, H_FLW, 0);
+    text(302, 15, "?"); addHit(300, 13, 10, 9, H_HELP, 0);
     hline(0, 23, kVW);
 
     // ---- Tab body ----
@@ -1003,7 +1048,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             const int col = i % cols, row = i / cols;
             const int x = gx + col * (tw + 2);
             const int y = gy + row * (th + 2);
-            rect(x, y, tw, th);
+            chamfer(x, y, tw, th);
             if (i == tracksFocus_) rect(x + 1, y + 1, tw - 2, th - 2);  // highlight
             const Module* tm = engine_.module(i);
             text(x + 2, y + 2, "CH" + juce::String(i + 1));
@@ -1239,7 +1284,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     addHit(306, ty - 1, 12, 9, H_TRACK, (selectedTrack_ + 1) % 16);
 
     if (help_) {
-        rect(20, 30, 280, 170);
+        shadow(20, 30, 280, 170);
+        chamfer(20, 30, 280, 170);
+        clearBox(21, 31, 278, 168);
         text(28, 36, "KEYS");
         text(28, 46, "F1-F5 TABS  Q/E TAB  TAB");
         text(28, 54, "1-8 TRACK  DBLTAP=9-16 BANK");

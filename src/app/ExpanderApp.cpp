@@ -160,6 +160,7 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
         for (const auto& p : juce::JUCEApplicationBase::getCommandLineParameterArray()) {
             if (p == "--shot-preset") editor_->debugOpenPresetBrowser();
             if (p == "--shot-io") editor_->debugOpenIoModal();
+            if (p == "--shot-help") editor_->debugShowHelp();
         }
         juce::Image out(juce::Image::RGB, 960, 720, true);
         juce::Graphics g(out);

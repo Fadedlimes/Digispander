@@ -35,6 +35,7 @@ public:
     void debugCycleModule() { handleHit(H_MODULE, 0); }
     void debugOpenPresetBrowser() { openPresetBrowser(); }
     void debugOpenIoModal() { openIoModal(); }
+    void debugShowHelp() { help_ = true; }
 
 private:
     void timerCallback() override;
@@ -46,6 +47,10 @@ private:
     void hline(int x, int y, int w);
     void vline(int x, int y, int h);
     void bar(int x, int y, int w, int h, float value01);
+    void chamfer(int x, int y, int w, int h);
+    void dither(int x, int y, int w, int h, int level);
+    void shadow(int x, int y, int w, int h);
+    void clearBox(int x, int y, int w, int h);
     void text(int x, int y, const juce::String& s, int scale = 1);
     void present(juce::Graphics& g);
 
@@ -142,7 +147,7 @@ private:
     enum HitAction {
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
-        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD
+        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL
     };
 };
 
