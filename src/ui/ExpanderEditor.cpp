@@ -9,6 +9,8 @@
 #include "MidiInputRouter.h"
 #include "ParameterMap.h"
 #include "assets/DinobyteFont.h"
+#include "assets/KenneyIcons.h"
+#include "assets/Keycaps.h"
 #include "PresetStore.h"
 #include "granular/GranularModule.h"
 
@@ -506,7 +508,6 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
         }
         case WidgetHint::Filter: {
             rect(x, y, w, h);
-            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             const double cutoff = 0.1 + v * 0.8;
             const double reso = 0.5 + (1.0 - v) * 4.0;  // reuse value as reso bump
@@ -521,6 +522,8 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
                 resp = std::clamp(resp, 0.0, 1.0);
                 const int py = y + h - 2 - static_cast<int>(resp * (h - 3));
                 px(x + 1 + i, py);
+                for (int yy = py; yy < y + h - 1; ++yy)
+                    if (((x + 1 + i) & 1) == 0 && (yy & 1) == 0) px(x + 1 + i, yy);
             }
             break;
         }
@@ -631,7 +634,6 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
         }
         case WidgetHint::Comp: {
             rect(x, y, w, h);
-            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             // draw input==output diagonal + compressed curve above threshold
             for (int i = 0; i < n; ++i) {
@@ -642,12 +644,13 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
                 else out = thr + (in - thr) * 0.3;  // 3:1-ish above threshold
                 const int py = y + h - 2 - static_cast<int>(out * (h - 3));
                 px(x + 1 + i, py);
+                for (int yy = py; yy < y + h - 1; ++yy)
+                    if (((x + 1 + i) & 1) == 0 && (yy & 1) == 0) px(x + 1 + i, yy);
             }
             break;
         }
         case WidgetHint::Envelope: {
             rect(x, y, w, h);
-            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             const int atk = static_cast<int>(n * 0.2);
             const int dec = static_cast<int>(n * 0.3);
@@ -658,6 +661,8 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
                 else e = v;
                 const int py = y + h - 2 - static_cast<int>(e * (h - 3));
                 px(x + 1 + i, py);
+                for (int yy = py; yy < y + h - 1; ++yy)
+                    if (((x + 1 + i) & 1) == 0 && (yy & 1) == 0) px(x + 1 + i, yy);
             }
             break;
         }
@@ -1278,6 +1283,20 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         text(42, 141, "M MODULE  F FLW  C CC:FOCUS");
         text(42, 153, "I I/O  P PRESET  O PAL  U USB+");
         text(42, 165, "CC70-77 A/TRK/MSTR  CC78-85 B");
+        // Kenney keycap legend (16x16).
+        icon(42, 185, assets::kKeys[assets::KEY_F1]);
+        icon(60, 185, assets::kKeys[assets::KEY_F2]);
+        icon(78, 185, assets::kKeys[assets::KEY_F3]);
+        icon(96, 185, assets::kKeys[assets::KEY_F4]);
+        icon(114, 185, assets::kKeys[assets::KEY_F5]);
+        icon(138, 185, assets::kKeys[assets::KEY_UP]);
+        icon(156, 185, assets::kKeys[assets::KEY_DOWN]);
+        icon(174, 185, assets::kKeys[assets::KEY_LEFT]);
+        icon(192, 185, assets::kKeys[assets::KEY_RIGHT]);
+        icon(216, 185, assets::kKeys[assets::KEY_TAB]);
+        icon(234, 185, assets::kKeys[assets::KEY_DEL]);
+        icon(252, 185, assets::kKeys[assets::KEY_ESC]);
+        icon(276, 185, assets::kIcons[assets::ICO_WARN]);
     }
 
     if (presetBrowser_) drawPresetBrowser();
