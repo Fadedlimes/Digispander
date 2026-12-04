@@ -506,6 +506,7 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
         }
         case WidgetHint::Filter: {
             rect(x, y, w, h);
+            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             const double cutoff = 0.1 + v * 0.8;
             const double reso = 0.5 + (1.0 - v) * 4.0;  // reuse value as reso bump
@@ -529,47 +530,69 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
             const bool four = idx >= 4;
             const int algo = idx % 4;
             const int cols = four ? 4 : 3;
-            const int boxW = 11, boxH = 10, gap = 5;
+            const int boxW = 18, boxH = 16, gap = 6;
+            const int totalW = cols * boxW + (cols - 1) * gap;
+            const int totalH = 2 * boxH + gap;
+            const int sx = x + (w - totalW) / 2;
+            const int sy = y + (h - totalH) / 2;
+            auto tb = [&](int tx, int ty, const juce::String& str) {  // bg text
+                int cx = tx;
+                for (int i = 0; i < str.length(); ++i) {
+                    const unsigned char* g = findGlyph(str[i]);
+                    for (int r = 0; r < 8; ++r)
+                        for (int cb = 0; cb < 6; ++cb)
+                            if (g[r] & (1 << (5 - cb))) {
+                                const int fx = cx + cb, fy = ty + r;
+                                if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH)
+                                    fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = false;
+                            }
+                    cx += 6;
+                }
+            };
             auto box = [&](int col, int row, int num, bool carrier) {
-                const int bx = x + 3 + col * (boxW + gap);
-                const int by = y + 3 + row * (boxH + gap);
-                rect(bx, by, boxW, boxH);
-                if (carrier) rect(bx + 1, by + 1, boxW - 2, boxH - 2);
-                text(bx + 4, by + 2, juce::String(num));
+                const int bx = sx + col * (boxW + gap);
+                const int by = sy + row * (boxH + gap);
+                const int dx = bx + (boxW - 6) / 2;
+                const int dy = by + (boxH - 8) / 2;
+                if (carrier) {
+                    for (int yy = by; yy < by + boxH; ++yy) hline(bx, yy, boxW);  // solid
+                    tb(dx, dy, juce::String(num));
+                } else {
+                    rect(bx, by, boxW, boxH);
+                    text(dx, dy, juce::String(num));
+                }
             };
             auto line = [&](int x1, int y1, int x2, int y2) {
                 if (x1 == x2) vline(x1, std::min(y1, y2), std::abs(y2 - y1));
                 else hline(std::min(x1, x2), y1, std::abs(x2 - x1));
             };
-            const int rowY[2] = {y + 3, y + 3 + boxH + gap};
-            const int colX[4] = {x+3, x+3+boxW+gap, x+3+2*(boxW+gap), x+3+3*(boxW+gap)};
+            const int rowY[2] = {sy, sy + boxH + gap};
+            const int colX[4] = {sx, sx+boxW+gap, sx+2*(boxW+gap), sx+3*(boxW+gap)};
+            const int mid = boxH / 2;
             if (!four) {
                 switch (algo) {
                     case 0: box(0,1,3,false); box(1,1,2,false); box(2,1,1,true);
-                        line(colX[0]+boxW,rowY[1]+5,colX[1],rowY[1]+5); line(colX[1]+boxW,rowY[1]+5,colX[2],rowY[1]+5); break;
+                        line(colX[0]+boxW,rowY[1]+mid,colX[1],rowY[1]+mid); line(colX[1]+boxW,rowY[1]+mid,colX[2],rowY[1]+mid); break;
                     case 1: box(0,0,2,false); box(1,0,3,false); box(1,1,1,true);
-                        // [3] drops straight into [1]'s top; [2] drops then elbows right into [1]'s left
-                        line(colX[1]+5,rowY[0]+boxH,colX[1]+5,rowY[1]);
-                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]+5);
-                        line(colX[0]+5,rowY[1]+5,colX[1],rowY[1]+5); break;
+                        line(colX[1]+mid,rowY[0]+boxH,colX[1]+mid,rowY[1]);
+                        line(colX[0]+mid,rowY[0]+boxH,colX[0]+mid,rowY[1]+mid);
+                        line(colX[0]+mid,rowY[1]+mid,colX[1],rowY[1]+mid); break;
                     case 2: box(0,0,2,false); box(0,1,1,true); box(2,1,3,true);
-                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]); break;
+                        line(colX[0]+mid,rowY[0]+boxH,colX[0]+mid,rowY[1]); break;
                     default: box(0,1,1,true); box(1,1,2,true); box(2,1,3,true); break;
                 }
             } else {
                 switch (algo) {
                     case 0: box(0,1,4,false); box(1,1,3,false); box(2,1,2,false); box(3,1,1,true);
-                        line(colX[0]+boxW,rowY[1]+5,colX[1],rowY[1]+5); line(colX[1]+boxW,rowY[1]+5,colX[2],rowY[1]+5); line(colX[2]+boxW,rowY[1]+5,colX[3],rowY[1]+5); break;
+                        line(colX[0]+boxW,rowY[1]+mid,colX[1],rowY[1]+mid); line(colX[1]+boxW,rowY[1]+mid,colX[2],rowY[1]+mid); line(colX[2]+boxW,rowY[1]+mid,colX[3],rowY[1]+mid); break;
                     case 1: box(0,0,4,false); box(0,1,3,true); box(2,0,2,false); box(2,1,1,true);
-                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]); line(colX[2]+5,rowY[0]+boxH,colX[2]+5,rowY[1]); break;
+                        line(colX[0]+mid,rowY[0]+boxH,colX[0]+mid,rowY[1]); line(colX[2]+mid,rowY[0]+boxH,colX[2]+mid,rowY[1]); break;
                     case 2: box(0,0,3,false); box(1,0,4,false); box(2,0,2,false); box(2,1,1,true);
-                        // [4] feeds [2] directly; [3] routes through the gap below row 0 (never through [4])
-                        line(colX[1]+boxW,rowY[0]+5,colX[2],rowY[0]+5);
-                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[0]+boxH+2);
-                        line(colX[0]+5,rowY[0]+boxH+2,colX[2]+7,rowY[0]+boxH+2);
-                        line(colX[2]+7,rowY[0]+boxH+2,colX[2]+7,rowY[0]+boxH);
-                        // [2] drops into [1] offset left so it clears the [3] bus
-                        line(colX[2]+3,rowY[0]+boxH,colX[2]+3,rowY[1]); break;
+                        line(colX[1]+boxW,rowY[0]+mid,colX[2],rowY[0]+mid);
+                        line(colX[0]+mid,rowY[0]+boxH,colX[0]+mid,rowY[0]+boxH+3);
+                        line(colX[0]+mid,rowY[0]+boxH+3,colX[2]+mid+3,rowY[0]+boxH+3);
+                        line(colX[2]+mid+3,rowY[0]+boxH+3,colX[2]+mid+3,rowY[0]+boxH);
+                        line(colX[2]+mid-3,rowY[0]+boxH,colX[2]+mid-3,rowY[1]); break;
                     default: box(0,1,1,true); box(1,1,2,true); box(2,1,3,true); box(3,1,4,true); break;
                 }
             }
@@ -608,6 +631,7 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
         }
         case WidgetHint::Comp: {
             rect(x, y, w, h);
+            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             // draw input==output diagonal + compressed curve above threshold
             for (int i = 0; i < n; ++i) {
@@ -623,6 +647,7 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
         }
         case WidgetHint::Envelope: {
             rect(x, y, w, h);
+            dither(x + 1, y + 1, w - 2, h - 2, 25);
             const int n = w - 2;
             const int atk = static_cast<int>(n * 0.2);
             const int dec = static_cast<int>(n * 0.3);
