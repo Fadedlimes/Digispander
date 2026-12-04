@@ -32,7 +32,7 @@ ExpanderEditor::ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBu
     setMouseCursor(juce::MouseCursor::NormalCursor);
     setWantsKeyboardFocus(true);
     startTimerHz(30);
-    setSize(kVW * 3, kVH * 3);
+    setSize(kVW * 2, kVH * 2);
     engine_.setCcFocus(ccFocusScreen_ ? 1 : 0);
     engine_.setActiveTab(tab_);
     engine_.setFocusTrack(selectedTrack_);
@@ -1247,7 +1247,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         text(42, 69, "F1-F5 TABS  Q/E TAB  TAB");
         text(42, 81, "1-8 TRACK  DBLTAP=9-16 BANK");
         text(42, 93, "TABBAR: L/R TAB  DOWN ENTER GRID");
-        text(42, 105, "GRID: ARROWS MOVE  UP@ROW0 BACK");
+        text(42, 105, "GRID: ARROWS MOVE  UP AT ROW 0: BACK");
         text(42, 117, "SYNTH: L/R EDGE FLIPS PAGE");
         text(42, 129, "TRACKS: ENTER OPENS SYNTH");
         text(42, 141, "M MODULE  F FLW  C CC:FOCUS");
