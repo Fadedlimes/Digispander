@@ -169,6 +169,29 @@ int main() {
         r.stop();
     }
 
+    // ---- Custom CC map round-trip ----
+    {
+        Session s;
+        s.reset();
+        s.customCcMap[0][0] = 42;
+        s.customCcMap[1][3] = 99;
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(t.customCcMap[0][0] == 42);
+        CHECK(t.customCcMap[1][3] == 99);
+        CHECK(t.customCcMap[0][1] == -1);
+    }
+    // ---- Device profile round-trip ----
+    {
+        Session s;
+        s.reset();
+        s.profile = DeviceProfile::forMode(DeviceMode::ST);
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(t.profile.mode == DeviceMode::ST);
+        CHECK(t.profile.activeChannels == 12);
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;

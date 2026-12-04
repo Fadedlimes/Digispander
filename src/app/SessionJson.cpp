@@ -45,6 +45,14 @@ juce::var SessionJson::toVar(const Session& s) {
     for (const auto& a : s.channelArp) carps.add(arrayToVar8(a));
     obj->setProperty("channelArp", juce::var(carps));
 
+    juce::Array<juce::var> ccMaps;
+    for (const auto& c : s.customCcMap) {
+        juce::Array<juce::var> row;
+        for (int v : c) row.add(v);
+        ccMaps.add(juce::var(row));
+    }
+    obj->setProperty("customCcMap", juce::var(ccMaps));
+
     auto setArr = [&](const char* key, const std::array<double, 16>& a) {
         obj->setProperty(key, arrayToVar(a));
     };
@@ -81,6 +89,8 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("audioDevice", juce::String(s.audioDevice));
     obj->setProperty("midiDevice", juce::String(s.midiDevice));
     obj->setProperty("palette", s.palette);
+    obj->setProperty("customBg", juce::String(s.customBg));
+    obj->setProperty("customFg", juce::String(s.customFg));
     obj->setProperty("ccBank", s.ccBank);
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
     return juce::var(obj.get());
@@ -114,6 +124,16 @@ Session SessionJson::fromVar(const juce::var& v) {
         if (arr != nullptr) {
             for (int i = 0; i < 16 && i < arr->size(); ++i) {
                 varToArray8((*arr)[i], s.channelArp[static_cast<size_t>(i)]);
+            }
+        }
+    }
+    if (obj->hasProperty("customCcMap")) {
+        const auto* arr = obj->getProperty("customCcMap").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                const auto* row = (*arr)[i].getArray();
+                if (row) for (int j = 0; j < 16 && j < row->size(); ++j)
+                    s.customCcMap[static_cast<size_t>(i)][static_cast<size_t>(j)] = (*row)[j];
             }
         }
     }
@@ -159,10 +179,12 @@ Session SessionJson::fromVar(const juce::var& v) {
     if (obj->hasProperty("audioDevice")) s.audioDevice = obj->getProperty("audioDevice").toString().toStdString();
     if (obj->hasProperty("midiDevice")) s.midiDevice = obj->getProperty("midiDevice").toString().toStdString();
     if (obj->hasProperty("palette")) s.palette = obj->getProperty("palette");
+    if (obj->hasProperty("customBg")) s.customBg = obj->getProperty("customBg").toString().toStdString();
+    if (obj->hasProperty("customFg")) s.customFg = obj->getProperty("customFg").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");
-        const DeviceMode dm = (m == 1) ? DeviceMode::DT1 : (m == 2) ? DeviceMode::ST
+        const DeviceMode dm = (m == 1) ? DeviceMode::ST : (m == 2) ? DeviceMode::DT1
                               : (m == 3) ? DeviceMode::DN1 : (m == 4) ? DeviceMode::GEN : DeviceMode::DT2;
         s.profile = DeviceProfile::forMode(dm);
     }

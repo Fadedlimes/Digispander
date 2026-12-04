@@ -37,6 +37,7 @@ void Session::reset() {
     for (auto& a : channelArp) {
         for (int i = 0; i < 8; ++i) a[static_cast<size_t>(i)] = kArpDef[i];
     }
+    for (auto& c : customCcMap) c.fill(-1);
     channelGain.fill(1.0);
     channelPan.fill(0.0);
     channelSendDelay.fill(0.0);

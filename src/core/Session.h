@@ -14,6 +14,7 @@ struct Session {
     std::array<std::string, kNumChannels> channelModule;
     std::array<std::array<double, 16>, kNumChannels> channelParam{};
     std::array<std::array<double, 8>, kNumChannels> channelArp{};  // Page-C arpeggiator
+    std::array<std::array<int, 16>, kNumChannels> customCcMap{};  // MIDI-learn CC per slot (-1 = default)
     std::array<double, kNumChannels> channelGain{};
     std::array<double, kNumChannels> channelPan{};
     std::array<double, kNumChannels> channelSendDelay{};
@@ -47,7 +48,9 @@ struct Session {
     bool usbSend = true;
     std::string audioDevice;   // empty = default; JuceAudioIO output device name
     std::string midiDevice;    // empty = AUTO (Digitakt); "ALL" or a device identifier
-    int palette = 0;           // 0=ICE 1=AMBER 2=MINT 3=PAPER 4=MONO
+    int palette = 0;           // 0..15 presets, 16 = CUSTOM
+    std::string customBg = "#0A0E14";
+    std::string customFg = "#73D0FF";
 
     void reset();
 };

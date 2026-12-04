@@ -155,7 +155,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
-        case H_PAL: session_.palette = (session_.palette + 1) % 5; break;
+        case H_PAL: session_.palette = (session_.palette + 1) % 16; break;
         case H_DEVICE: {
             int m = static_cast<int>(session_.profile.mode);
             m = (m + 1) % 5;
@@ -751,21 +751,22 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
     (void)paramIndex;
 }
 
-void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type) {
+void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type, double amount) {
     rect(x, y, w, h);
     const int n = w - 2;
     const int amp = h / 2 - 3;
     const int cy = y + h / 2;
-    const double amount = 0.5;
+    amount = std::clamp(amount, 0.0, 1.0);
     auto shape = [&](double t) -> double {
         const double p = t - std::floor(t);
+        const double P = 6.283185307179586;
         switch (type) {
-            case 0: { const double wv = std::min(2.0 * p, 0.5) + 0.6666667 * std::max(p - 0.25, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
-            case 1: { const double wv = std::min(2.0 * p, 0.5) + 2.0 * std::max(p - 0.75, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
-            case 2: { const double pw = 0.1 + amount * 0.8; return (p < pw) ? 1.0 : -1.0; }
-            case 3: return std::sin(6.283185307179586 * p) * (0.5 + amount * 0.5);
-            case 4: return (p < 0.5) ? std::sin(6.283185307179586 * p) : 0.0;
-            default: { const double wv = std::min(6.0 * p, 0.5) + 0.5454545 * std::max(p - 0.0833333, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
+            case 0: return 2.0 * p - 1.0;  // SAW: rising ramp
+            case 1: return std::tanh((p - 0.5) * (2.0 + amount * 10.0));  // SQR: squared inflection
+            case 2: { const double pw = 0.08 + amount * 0.30; return (p < pw) ? 1.0 : -1.0; }  // PULSE
+            case 3: return std::sin(2.0 * P * p);  // DBL: double sine (2 peaks)
+            case 4: return (p < 0.5) ? std::sin(P * p) : 0.0;  // HALF: rectified dome
+            default: return std::sin(P * p) * std::exp(-p * (1.0 + amount * 5.0));  // RES: resonant ring
         }
     };
     int prevY = cy - static_cast<int>(shape(0.0) * amp);
@@ -850,17 +851,36 @@ void ExpanderEditor::present(juce::Graphics& g) {
     oy_ = (h - destH_) / 2;
 
     juce::Image::BitmapData data(img_, juce::Image::BitmapData::writeOnly);
-    // 2-color OLED palettes: {bgR,bgG,bgB, fgR,fgG,fgB}.
-    static const juce::uint8 kPal[5][6] = {
+    // 2-color OLED palettes: {bgR,bgG,bgB, fgR,fgG,fgB}. Index 15 = CUSTOM.
+    static const juce::uint8 kPal[16][6] = {
         {7,13,23, 216,243,255},    // ICE
-        {17,11,4, 255,184,77},     // AMBER
-        {8,18,14, 158,255,200},    // MINT
+        {18,11,4, 255,184,77},     // AMBER
+        {8,20,14, 158,255,200},    // MINT
+        {31,36,23, 139,149,109},   // DMG
+        {18,2,4, 255,51,77},       // CRIMSON
+        {11,11,14, 255,230,0},     // CYBER
+        {18,8,30, 226,182,255},    // VIOLET
+        {26,32,44, 136,192,208},   // NORD
+        {0,43,54, 147,161,161},    // SOLAR
+        {29,32,33, 235,219,178},   // GRUV
+        {20,0,22, 255,69,168},     // PLASMA
+        {2,18,26, 69,255,214},     // DEEPSEA
+        {27,21,16, 230,211,184},   // SEPIA
         {239,236,226, 26,25,22},   // PAPER
         {0,0,0, 255,255,255},      // MONO
+        {10,14,20, 115,208,255},   // CUSTOM (overridden below)
     };
-    const int pal = std::clamp(session_.palette, 0, 4);
-    const juce::uint8* bgc = &kPal[pal][0];
-    const juce::uint8* fgc = &kPal[pal][3];
+    const int pal = std::clamp(session_.palette, 0, 15);
+    juce::uint8 bgc[3] = {kPal[pal][0], kPal[pal][1], kPal[pal][2]};
+    juce::uint8 fgc[3] = {kPal[pal][3], kPal[pal][4], kPal[pal][5]};
+    if (pal == 15) {  // CUSTOM: read hex from session
+        const juce::Colour cb = juce::Colour::fromString(juce::String(session_.customBg));
+        const juce::Colour cf = juce::Colour::fromString(juce::String(session_.customFg));
+        bgc[0] = static_cast<juce::uint8>(cb.getRed()); bgc[1] = static_cast<juce::uint8>(cb.getGreen()); bgc[2] = static_cast<juce::uint8>(cb.getBlue());
+        fgc[0] = static_cast<juce::uint8>(cf.getRed()); fgc[1] = static_cast<juce::uint8>(cf.getGreen()); fgc[2] = static_cast<juce::uint8>(cf.getBlue());
+    }
+    const juce::uint8* bgcP = bgc;
+    const juce::uint8* fgcP = fgc;
     for (int y = 0; y < kVH; ++y) {
         juce::uint8* line = data.getLinePointer(y);
         for (int x = 0; x < kVW; ++x) {
@@ -889,6 +909,7 @@ void ExpanderEditor::timerCallback() {
         lastSeenCc_ = seenCc;
         if (mapLearn_ && seenCc >= 0) {
             engine_.setSlotCc(selectedChannel_, mapIndex_, seenCc);
+            session_.customCcMap[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(mapIndex_)] = seenCc;
             mapLearn_ = false;
         }
     }
@@ -1150,8 +1171,11 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 if (v < 0.0f)
                     v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)]);
             }
-            if (ps && ps->hint == WidgetHint::PdCurve)
-                drawPdCurve(x, y + 12, 108, 60, choiceIndex(ps->numChoices, v));
+            if (ps && ps->hint == WidgetHint::PdCurve) {
+                float am = engine_.paramMirror(selectedChannel_, 0);  // AMOUNT
+                if (am < 0.0f) am = 0.5f;
+                drawPdCurve(x, y + 12, 108, 60, choiceIndex(ps->numChoices, v), am);
+            }
             else if (ps && ps->hint == WidgetHint::Choice)
                 drawChoiceLabel(x, y + 12, 108, 60, choiceLabel(*ps, v));
             else

@@ -38,6 +38,7 @@ public:
     void debugShowHelp() { help_ = true; }
     void debugOpenMap() { openMapModal(); }
     void debugSetMode(int m) { session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m)); engine_.setProfile(session_.profile); }
+    void debugSetParam(int i, double v) { engine_.setChannelParam(selectedChannel_, i, v); engine_.setParamMirror(selectedChannel_, i, v); }
 
 private:
     void timerCallback() override;
@@ -59,7 +60,7 @@ private:
 
     // Reactive widgets.
     void drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex);
-    void drawPdCurve(int x, int y, int w, int h, int type);
+    void drawPdCurve(int x, int y, int w, int h, int type, double amount);
     void drawChoiceLabel(int x, int y, int w, int h, const juce::String& label);
     juce::String choiceLabel(const ParamSpec& ps, float v) const;
     juce::String valueReadout(const ParamSpec& ps, float v) const;

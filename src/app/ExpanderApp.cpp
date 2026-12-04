@@ -50,6 +50,10 @@ void ExpanderApp::applySession() {
                                        session_.channelArp[static_cast<size_t>(c)]
                                            [static_cast<size_t>(i)]);
         }
+        for (int i = 0; i < 16; ++i) {
+            const int cc = session_.customCcMap[static_cast<size_t>(c)][static_cast<size_t>(i)];
+            if (cc >= 0) engine_.setSlotCc(c, i, cc);
+        }
         engine_.setChannelGain(c, session_.channelGain[static_cast<size_t>(c)]);
         engine_.setChannelPan(c, session_.channelPan[static_cast<size_t>(c)]);
         engine_.setChannelSendDelay(c, session_.channelSendDelay[static_cast<size_t>(c)]);
@@ -163,6 +167,8 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
             if (p == "--shot-help") editor_->debugShowHelp();
             if (p == "--shot-map") editor_->debugOpenMap();
             if (p.startsWith("--shot-mode=")) editor_->debugSetMode(p.substring(11).getIntValue());
+            if (p.startsWith("--shot-pdcurve=")) editor_->debugSetParam(2, p.substring(15).getIntValue() / 5.0);
+            if (p.startsWith("--shot-amount=")) editor_->debugSetParam(0, p.substring(13).getIntValue() / 127.0);
         }
         juce::Image out(juce::Image::RGB, 960, 720, true);
         juce::Graphics g(out);
