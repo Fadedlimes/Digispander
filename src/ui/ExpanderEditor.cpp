@@ -43,11 +43,8 @@ ExpanderEditor::~ExpanderEditor() { stopTimer(); }
 void ExpanderEditor::clear() { std::fill(fb_.begin(), fb_.end(), false); }
 
 void ExpanderEditor::px(int x, int y) {
-    // Logical 320x240 coords -> 480x360 canvas (1.5x; integer 3x at 960x720).
-    const int fx = x * 3 / 2;
-    const int fy = y * 3 / 2;
-    if (fx < 0 || fy < 0 || fx >= kVW || fy >= kVH) return;
-    fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = true;
+    if (x < 0 || y < 0 || x >= kVW || y >= kVH) return;
+    fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = true;
 }
 void ExpanderEditor::rect(int x, int y, int w, int h) {
     hline(x, y, w); hline(x, y + h - 1, w); vline(x, y, h); vline(x + w - 1, y, h);
@@ -87,11 +84,9 @@ void ExpanderEditor::shadow(int x, int y, int w, int h) {
 
 void ExpanderEditor::clearBox(int x, int y, int w, int h) {
     for (int yy = y; yy < y + h; ++yy)
-        for (int xx = x; xx < x + w; ++xx) {
-            const int fx = xx * 3 / 2, fy = yy * 3 / 2;
-            if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH)
-                fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = false;
-        }
+        for (int xx = x; xx < x + w; ++xx)
+            if (xx >= 0 && xx < kVW && yy >= 0 && yy < kVH)
+                fb_[static_cast<size_t>(yy) * kVW + static_cast<size_t>(xx)] = false;
 }
 
 void ExpanderEditor::icon(int x, int y, const unsigned char* d) {
@@ -277,8 +272,7 @@ void ExpanderEditor::deletePresetAt(int index) {
 
 void ExpanderEditor::drawPresetBrowser() {
     auto P = [&](int x, int y, bool on) {
-        const int fx = x * 3 / 2, fy = y * 3 / 2;
-        if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH) fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = on;
+        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
     };
     auto R = [&](int x, int y, int w, int h, bool on) {
         for (int yy = y; yy < y + h; ++yy)
@@ -294,10 +288,10 @@ void ExpanderEditor::drawPresetBrowser() {
             cx += 6;
         }
     };
-    const int bx = 26, by = 22, bw = 268, bh = 196;
+    const int bx = 60, by = 45, bw = 360, bh = 270;
     shadow(bx, by, bw, bh);
     chamfer(bx, by, bw, bh);
-    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow interior (bg)
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);
     Module* m = engine_.module(selectedChannel_);
     T(bx + 6, by + 6, presetMode_ == 1 ? "SAVE PRESET" : ("PRESETS: " + juce::String(m ? m->id() : "?")), true);
     if (presetMode_ == 1) {
@@ -372,8 +366,7 @@ void ExpanderEditor::applyIoSelection() {
 
 void ExpanderEditor::drawIoModal() {
     auto P = [&](int x, int y, bool on) {
-        const int fx = x * 3 / 2, fy = y * 3 / 2;
-        if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH) fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = on;
+        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
     };
     auto R = [&](int x, int y, int w, int h, bool on) {
         for (int yy = y; yy < y + h; ++yy)
@@ -389,11 +382,11 @@ void ExpanderEditor::drawIoModal() {
             cx += 6;
         }
     };
-    const int bx = 26, by = 22, bw = 268, bh = 196;
+    const int bx = 60, by = 45, bw = 360, bh = 270;
     shadow(bx, by, bw, bh);
     chamfer(bx, by, bw, bh);
-    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow interior (bg)
-    T(bx + 6, by + 6, ioSection_ == 0 ? "AUDIO OUTPUT" : "MIDI INPUT", true);
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);
+    T(bx + 9, by + 9, ioSection_ == 0 ? "AUDIO OUTPUT" : "MIDI INPUT", true);
     const int n = (ioSection_ == 0) ? static_cast<int>(ioAudio_.size())
                                     : static_cast<int>(ioMidi_.size());
     const int maxShow = 9;
@@ -993,72 +986,64 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     const DeviceProfile& prof = session_.profile;
     const Module* mod = engine_.module(selectedChannel_);
 
-    // ---- Top status bar (persistent) ----
-    hline(0, 11, kVW);
-    text(2, 2, prof.label());
-    addHit(0, 0, 40, 10, H_NONE, 0);
-    text(46, 2, audio_.active() ? "OW OK" : "OW--");
+    // ---- Top status bar (y 0..18) ----
+    hline(0, 18, kVW);
+    text(3, 3, prof.label());
+    addHit(0, 0, 60, 16, H_NONE, 0);
+    text(66, 3, audio_.active() ? "OW OK" : "OW--");
     const unsigned int nn = engine_.noteOnCount();
     const unsigned int cc = engine_.ccCount();
     if (nn != lastNoteOn_) { noteFlash_ = 1.0f; lastNoteOn_ = nn; }
     if (cc != lastCc_) lastCc_ = cc;
-    text(78, 2, noteFlash_ > 0.4f ? "NOTE!" : "MIDI");
-
-    // clickable selectors
-    text(108, 2, "CH" + juce::String(selectedChannel_ + 1)); addHit(106, 0, 26, 10, H_CH, 0);
+    text(114, 3, noteFlash_ > 0.4f ? "NOTE!" : "MIDI");
+    text(158, 3, "CH" + juce::String(selectedChannel_ + 1)); addHit(156, 0, 40, 16, H_CH, 0);
     const char* mid = mod != nullptr ? mod->id() : "NONE";
-    text(136, 2, "[" + juce::String(mid) + "]"); addHit(134, 0, 70, 10, H_MODULE, 0);
-    text(234, 2, usbSend_ ? "USB+" : "USB-"); addHit(232, 0, 30, 10, H_USB, 0);
-    text(266, 2, session_.ccBank == 0 ? "CC16" : "CC70"); addHit(264, 0, 30, 10, H_CCBANK, 0);
-    text(208, 2, "PRS"); addHit(206, 0, 24, 10, H_PRS, 0);
-    text(296, 2, "I/O"); addHit(294, 0, 24, 10, H_IO, 0);
+    text(200, 3, "[" + juce::String(mid) + "]"); addHit(198, 0, 105, 16, H_MODULE, 0);
+    text(308, 3, "PRS"); addHit(306, 0, 36, 16, H_PRS, 0);
+    text(348, 3, "I/O"); addHit(346, 0, 36, 16, H_IO, 0);
+    text(388, 3, usbSend_ ? "USB+" : "USB-"); addHit(386, 0, 44, 16, H_USB, 0);
+    text(436, 3, session_.ccBank == 0 ? "CC16" : "CC70"); addHit(434, 0, 44, 16, H_CCBANK, 0);
 
-    // ---- Tabs ----
+    // ---- Tabs (y 19..36) ----
     const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "TRK FX", "MASTER"};
     for (int i = 0; i < 5; ++i) {
-        const int tx = 2 + i * 38;
-        if (i == tab_) rect(tx, 13, 36, 9); else hline(tx, 21, 36);
-        text(tx + 2, 15, tabs[i]);
-        addHit(tx, 13, 36, 9, H_TAB, i);
+        const int tx = 3 + i * 57;
+        if (i == tab_) rect(tx, 19, 54, 17); else hline(tx, 35, 54);
+        text(tx + 3, 24, tabs[i]);
+        addHit(tx, 19, 54, 17, H_TAB, i);
     }
-    // CC focus / FLW / help toggles on the right of the tab row
-    text(194, 15, "PAL"); addHit(192, 13, 24, 9, H_PAL, 0);
-    text(220, 15, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(218, 13, 48, 9, H_CCFOCUS, 0);
-    text(270, 15, flw_ ? "FLW+" : "FLW-"); addHit(268, 13, 30, 9, H_FLW, 0);
-    text(302, 15, "?"); addHit(300, 13, 10, 9, H_HELP, 0);
-    hline(0, 23, kVW);
+    text(290, 24, "PAL"); addHit(288, 19, 30, 17, H_PAL, 0);
+    text(324, 24, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(322, 19, 54, 17, H_CCFOCUS, 0);
+    text(382, 24, flw_ ? "FLW+" : "FLW-"); addHit(380, 19, 36, 17, H_FLW, 0);
+    text(422, 24, "?"); addHit(420, 19, 14, 17, H_HELP, 0);
+    hline(0, 37, kVW);
 
-    // ---- Tab body ----
-    const int bodyY = 26;
+    const int bodyY = 40;
     if (tab_ == 0) {
-        // TRACKS grid: one tile per active channel
         const int cols = 4;
-        const int tw = 76, th = 40, gx = 4, gy = bodyY;
+        const int tw = 114, th = 60, gx = 6, gy = bodyY;
         const int n = prof.activeChannels;
         for (int i = 0; i < n; ++i) {
             const int col = i % cols, row = i / cols;
-            const int x = gx + col * (tw + 2);
-            const int y = gy + row * (th + 2);
+            const int x = gx + col * (tw + 3);
+            const int y = gy + row * (th + 3);
             chamfer(x, y, tw, th);
-            if (i == tracksFocus_) rect(x + 1, y + 1, tw - 2, th - 2);  // highlight
+            if (i == tracksFocus_) rect(x + 1, y + 1, tw - 2, th - 2);
             const Module* tm = engine_.module(i);
-            text(x + 2, y + 2, "CH" + juce::String(i + 1));
-            text(x + 2, y + 10, tm ? tm->id() : "NONE");
-            text(x + 2, y + 18, "RX:" + juce::String(i + 1));
-            if (noteFlash_ > 0.4f && i == selectedChannel_) text(x + 40, y + 2, "NOTE");
-            bar(x + 2, y + 28, tw - 4, 7, engine_.trackPeak(i));
+            text(x + 3, y + 3, "CH" + juce::String(i + 1));
+            text(x + 3, y + 15, tm ? tm->id() : "NONE");
+            text(x + 3, y + 27, "RX:" + juce::String(i + 1));
+            if (noteFlash_ > 0.4f && i == selectedChannel_) text(x + 60, y + 3, "NOTE");
+            bar(x + 3, y + 42, tw - 6, 10, engine_.trackPeak(i));
             addHit(x, y, tw, th, H_TRACKSELECT, i);
         }
     } else if (tab_ == 1) {
-        // SYNTH: strictly 2 pages (A = FLTR, B = AMP).
         for (int i = 0; i < 8; ++i) {
-            const int col = i % 4;
-            const int row = i / 4;
-            const int x = 4 + col * 79;
-            const int y = bodyY + row * 84;
+            const int col = i % 4, row = i / 4;
+            const int x = 6 + col * 118;
+            const int y = bodyY + row * 126;
             const int idx = page_ * 8 + i;
-            const ParamSpec* ps = (mod != nullptr && idx < mod->numParams())
-                                      ? &mod->params()[idx] : nullptr;
+            const ParamSpec* ps = (mod != nullptr && idx < mod->numParams()) ? &mod->params()[idx] : nullptr;
             text(x, y, ps ? ps->name : "----");
             float v = 0.0f;
             if (mod != nullptr) {
@@ -1067,30 +1052,27 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)]);
             }
             if (ps && ps->hint == WidgetHint::PdCurve)
-                drawPdCurve(x, y + 8, 72, 40, choiceIndex(ps->numChoices, v));
+                drawPdCurve(x, y + 12, 108, 60, choiceIndex(ps->numChoices, v));
             else if (ps && ps->hint == WidgetHint::Choice)
-                drawChoiceLabel(x, y + 8, 72, 40, choiceLabel(*ps, v));
+                drawChoiceLabel(x, y + 12, 108, 60, choiceLabel(*ps, v));
             else
-                drawWidget(ps ? ps->hint : WidgetHint::Dial, x, y + 8, 72, 40, v, idx);
+                drawWidget(ps ? ps->hint : WidgetHint::Dial, x, y + 12, 108, 60, v, idx);
             const juce::String ro = ps ? valueReadout(*ps, v) : juce::String("--");
-            text(x, y + 52, ro);
-            text(x + 44, y + 52, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col)
-                rect(x + 33, y + 60, 8, 3);
-            addHit(x, y + 8, 72, 40, H_PARAM, idx);
+            text(x, y + 78, ro);
+            text(x + 66, y + 78, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
-        // page pips [A] [B]
         for (int p = 0; p < 2; ++p) {
-            const int px0 = 148 + p * 12;
-            const int py0 = 200;
-            if (p == page_) { rect(px0, py0, 10, 10); text(px0 + 3, py0 + 2, p == 0 ? "A" : "B"); }
-            else rect(px0 + 1, py0 + 1, 7, 7);
-            addHit(px0, py0, 11, 11, H_PAGE, 0);
+            const int px0 = 222 + p * 18;
+            const int py0 = 322;
+            if (p == page_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
+            else rect(px0 + 1, py0 + 1, 11, 11);
+            addHit(px0, py0, 15, 15, H_PAGE, 0);
         }
     } else if (tab_ == 2) {
-        // ARP tab: 8 arpeggiator params, or an N/A notice for non-pitched modules.
         if (mod == nullptr || !mod->supportsArp()) {
-            text(40, 90, "ARP N/A FOR THIS MODULE");
+            text(60, 140, "ARP N/A FOR THIS MODULE");
         } else {
             static const char* arpNames[8] = {"ARP", "MODE", "RATE", "OCT", "GATE", "SWING", "VEL", "BPM"};
             static const char* arpChoices0[3] = {"OFF", "ON", "HOLD"};
@@ -1113,13 +1095,11 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             const bool clkActive = g_midiClock.active.load(std::memory_order_relaxed) != 0;
             const double clkBpm = g_midiClock.bpm.load(std::memory_order_relaxed);
             for (int i = 0; i < 8; ++i) {
-                const int col = i % 4;
-                const int row = i / 4;
-                const int x = 4 + col * 79;
-                const int y = bodyY + row * 84;
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
                 float v = engine_.paramMirror(selectedChannel_, i);
                 if (v < 0.0f) v = static_cast<float>(arpDef[i]);
-                juce::String name = arpNames[i];
                 juce::String readout;
                 WidgetHint hw = WidgetHint::Dial;
                 switch (i) {
@@ -1128,36 +1108,29 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     case 5: readout = juce::String(0.50 + v * 0.25, 2); break;
                     default: {
                         const double intBpm = 40.0 + v * 200.0;
-                        readout = (clkActive && clkBpm > 1.0)
-                                      ? ("CLK " + juce::String(clkBpm, 0))
-                                      : ("INT " + juce::String(intBpm, 0));
+                        readout = (clkActive && clkBpm > 1.0) ? ("CLK " + juce::String(clkBpm, 0)) : ("INT " + juce::String(intBpm, 0));
                         break;
                     }
                 }
-                text(x, y, name);
-                if (hw == WidgetHint::Choice)
-                    drawChoiceLabel(x, y + 8, 72, 40, readout);
-                else
-                    drawWidget(hw, x, y + 8, 72, 40, v, i);
-                text(x, y + 52, readout);
-                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col)
-                    rect(x + 33, y + 60, 8, 3);
-                addHit(x, y + 8, 72, 40, H_PARAM, i);
+                text(x, y, arpNames[i]);
+                if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
+                else drawWidget(hw, x, y + 12, 108, 60, v, i);
+                text(x, y + 78, readout);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+                addHit(x, y + 12, 108, 60, H_PARAM, i);
             }
         }
     } else if (tab_ == 3) {
-        // track FX: 2 rows of 4
         const char* names[8] = {"LVL", "LOW", "MID", "HI", "DRV", "DLY", "REV", "PAN"};
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
-            const int x = 4 + col * 79;
-            const int y = bodyY + row * 84;
+            const int x = 6 + col * 118;
+            const int y = bodyY + row * 126;
             text(x, y, names[i]);
             float v = 0.0f;
             const float mir = engine_.fxMirror(i);
-            if (mir >= 0.0f) {
-                v = mir;
-            } else {
+            if (mir >= 0.0f) v = mir;
+            else {
                 switch (i) {
                     case 0: v = session_.trackGain[static_cast<size_t>(selectedTrack_)] / 2.0f; break;
                     case 1: v = (session_.trackLow[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
@@ -1169,20 +1142,18 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     case 7: v = (session_.trackPan[static_cast<size_t>(selectedTrack_)] + 1.0) / 2.0; break;
                 }
             }
-            drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 8, 72, 40, v, i);
-            const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)]
-                                         : v * (i == 0 ? 2.0 : 1.0);
-            text(x, y + 52, juce::String(disp, 2));
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 33, y + 60, 8, 3);
-            addHit(x, y + 8, 72, 40, H_FX, i);
+            drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 12, 108, 60, v, i);
+            const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)] : v * (i == 0 ? 2.0 : 1.0);
+            text(x, y + 78, juce::String(disp, 2));
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            addHit(x, y + 12, 108, 60, H_FX, i);
         }
     } else {
-        // master: page A = delay/reverb/comp, page B = sidechain + comp
         const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMTX", "THR", "RATIO", "GAIN"};
         const char* namesB[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
         const char** names = (masterPage_ == 0) ? namesA : namesB;
         const int base = masterPage_ * 8;
-        const int maxSide = session_.profile.activeChannels;  // 16 (DT2) or 8 (DT1)
+        const int maxSide = session_.profile.activeChannels;
         auto scsName = [&]() -> juce::String {
             int src = engine_.masterScSource();
             if (src <= 0) return "MAIN";
@@ -1191,14 +1162,13 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         };
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
-            const int x = 4 + col * 79;
-            const int y = bodyY + row * 84;
+            const int x = 6 + col * 118;
+            const int y = bodyY + row * 126;
             text(x, y, names[i]);
             float v = 0.0f;
             const float mir = engine_.masterMirror(base + i);
-            if (mir >= 0.0f) {
-                v = mir;
-            } else if (masterPage_ == 0) {
+            if (mir >= 0.0f) v = mir;
+            else if (masterPage_ == 0) {
                 switch (i) {
                     case 0: v = session_.delayDivision / 2.0; break;
                     case 1: v = session_.delayFeedback / 0.95; break;
@@ -1221,7 +1191,6 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     case 7: v = (session_.masterGain + 24.0) / 48.0; break;
                 }
             }
-            // Widget hint + readout.
             WidgetHint hw = WidgetHint::Level;
             juce::String readout = juce::String(v, 2);
             if (masterPage_ == 0) {
@@ -1238,56 +1207,52 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     default: hw = WidgetHint::Level; break;
                 }
             }
-            if (hw == WidgetHint::Choice)
-                drawChoiceLabel(x, y + 8, 72, 40, readout);
-            else
-                drawWidget(hw, x, y + 8, 72, 40, v, base + i);
-            text(x, y + 52, readout);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 33, y + 60, 8, 3);
-            addHit(x, y + 8, 72, 40, H_MASTER, base + i);
+            if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
+            else drawWidget(hw, x, y + 12, 108, 60, v, base + i);
+            text(x, y + 78, readout);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            addHit(x, y + 12, 108, 60, H_MASTER, base + i);
         }
-        // page pips
         for (int p = 0; p < 2; ++p) {
-            const int px0 = 148 + p * 12;
-            const int py0 = 200;
-            if (p == masterPage_) { rect(px0, py0, 10, 10); text(px0 + 3, py0 + 2, p == 0 ? "A" : "B"); }
-            else rect(px0 + 1, py0 + 1, 7, 7);
-            addHit(px0, py0, 11, 11, H_MASTERPAGE, 0);
+            const int px0 = 222 + p * 18;
+            const int py0 = 322;
+            if (p == masterPage_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
+            else rect(px0 + 1, py0 + 1, 11, 11);
+            addHit(px0, py0, 15, 15, H_MASTERPAGE, 0);
         }
     }
 
-    // ---- Bottom telemetry bar (always visible) ----
-    const int ty = kVH - 16;
+    // ---- Bottom telemetry bar (y 340..359) ----
+    const int ty = kVH - 20;
     hline(0, ty - 2, kVW);
-    text(2, ty, "TRK" + juce::String(selectedTrack_ + 1));
-    bar(22, ty, 40, 7, engine_.trackPeak(selectedTrack_));
-    text(66, ty, "MST");
-    bar(86, ty, 40, 7, engine_.masterPeak());
-    text(130, ty, "GR");
-    bar(146, ty, 30, 7, engine_.compGainReduction() / 100.0f);
-    text(180, ty, noteFlash_ > 0.4f ? "NOTE" : "---");
-    text(206, ty, "NT" + juce::String(nn));
-    text(238, ty, "CC" + juce::String(cc));
-    text(270, ty, prof.stereoTracks ? "ST" : "MO");
-    // track selector
-    text(290, ty, "<" + juce::String(selectedTrack_ + 1) + ">");
-    addHit(288, ty - 1, 12, 9, H_TRACK, (selectedTrack_ + 15) % 16);
-    addHit(306, ty - 1, 12, 9, H_TRACK, (selectedTrack_ + 1) % 16);
+    text(3, ty, "TRK" + juce::String(selectedTrack_ + 1));
+    bar(33, ty, 60, 10, engine_.trackPeak(selectedTrack_));
+    text(99, ty, "MST");
+    bar(129, ty, 60, 10, engine_.masterPeak());
+    text(195, ty, "GR");
+    bar(219, ty, 45, 10, engine_.compGainReduction() / 100.0f);
+    text(270, ty, noteFlash_ > 0.4f ? "NOTE" : "---");
+    text(309, ty, "NT" + juce::String(nn));
+    text(357, ty, "CC" + juce::String(cc));
+    text(405, ty, prof.stereoTracks ? "ST" : "MO");
+    text(435, ty, "<" + juce::String(selectedTrack_ + 1) + ">");
+    addHit(432, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 15) % 16);
+    addHit(459, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 1) % 16);
 
     if (help_) {
-        shadow(20, 30, 280, 170);
-        chamfer(20, 30, 280, 170);
-        clearBox(21, 31, 278, 168);
-        text(28, 36, "KEYS");
-        text(28, 46, "F1-F5 TABS  Q/E TAB  TAB");
-        text(28, 54, "1-8 TRACK  DBLTAP=9-16 BANK");
-        text(28, 62, "TABBAR: L/R TAB  DOWN ENTER GRID");
-        text(28, 70, "GRID: ARROWS MOVE  UP@ROW0 BACK");
-        text(28, 78, "SYNTH: L/R EDGE FLIPS PAGE");
-        text(28, 86, "TRACKS: ENTER OPENS SYNTH");
-        text(28, 94, "M MODULE  F FLW  C CC:FOCUS");
-        text(28, 102, "I I/O  P PRESET  U USB+  ? HELP");
-        text(28, 110, "CC70-77 A/TRK/MSTR  CC78-85 B");
+        shadow(30, 45, 420, 255);
+        chamfer(30, 45, 420, 255);
+        clearBox(31, 46, 418, 253);
+        text(42, 54, "KEYS");
+        text(42, 69, "F1-F5 TABS  Q/E TAB  TAB");
+        text(42, 81, "1-8 TRACK  DBLTAP=9-16 BANK");
+        text(42, 93, "TABBAR: L/R TAB  DOWN ENTER GRID");
+        text(42, 105, "GRID: ARROWS MOVE  UP@ROW0 BACK");
+        text(42, 117, "SYNTH: L/R EDGE FLIPS PAGE");
+        text(42, 129, "TRACKS: ENTER OPENS SYNTH");
+        text(42, 141, "M MODULE  F FLW  C CC:FOCUS");
+        text(42, 153, "I I/O  P PRESET  O PAL  U USB+");
+        text(42, 165, "CC70-77 A/TRK/MSTR  CC78-85 B");
     }
 
     if (presetBrowser_) drawPresetBrowser();
