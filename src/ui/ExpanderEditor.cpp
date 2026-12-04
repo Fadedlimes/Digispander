@@ -9,8 +9,6 @@
 #include "MidiInputRouter.h"
 #include "ParameterMap.h"
 #include "assets/DinobyteFont.h"
-#include "assets/KenneyIcons.h"
-#include "assets/Keycaps.h"
 #include "PresetStore.h"
 #include "granular/GranularModule.h"
 
@@ -1270,33 +1268,36 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     addHit(459, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 1) % 16);
 
     if (help_) {
-        shadow(30, 45, 420, 255);
-        chamfer(30, 45, 420, 255);
-        clearBox(31, 46, 418, 253);
-        text(42, 54, "KEYS");
-        text(42, 69, "F1-F5 TABS  Q/E TAB  TAB");
-        text(42, 81, "1-8 TRACK  DBLTAP=9-16 BANK");
-        text(42, 93, "TABBAR: L/R TAB  DOWN ENTER GRID");
-        text(42, 105, "GRID: ARROWS MOVE  UP AT ROW 0: BACK");
-        text(42, 117, "SYNTH: L/R EDGE FLIPS PAGE");
-        text(42, 129, "TRACKS: ENTER OPENS SYNTH");
-        text(42, 141, "M MODULE  F FLW  C CC:FOCUS");
-        text(42, 153, "I I/O  P PRESET  O PAL  U USB+");
-        text(42, 165, "CC70-77 A/TRK/MSTR  CC78-85 B");
-        // Kenney keycap legend (16x16).
-        icon(42, 185, assets::kKeys[assets::KEY_F1]);
-        icon(60, 185, assets::kKeys[assets::KEY_F2]);
-        icon(78, 185, assets::kKeys[assets::KEY_F3]);
-        icon(96, 185, assets::kKeys[assets::KEY_F4]);
-        icon(114, 185, assets::kKeys[assets::KEY_F5]);
-        icon(138, 185, assets::kKeys[assets::KEY_UP]);
-        icon(156, 185, assets::kKeys[assets::KEY_DOWN]);
-        icon(174, 185, assets::kKeys[assets::KEY_LEFT]);
-        icon(192, 185, assets::kKeys[assets::KEY_RIGHT]);
-        icon(216, 185, assets::kKeys[assets::KEY_TAB]);
-        icon(234, 185, assets::kKeys[assets::KEY_DEL]);
-        icon(252, 185, assets::kKeys[assets::KEY_ESC]);
-        icon(276, 185, assets::kIcons[assets::ICO_WARN]);
+        shadow(30, 40, 420, 280);
+        chamfer(30, 40, 420, 280);
+        clearBox(31, 41, 418, 278);
+        text(42, 50, "KEYS");
+        auto badge = [&](int x, int y, const juce::String& s) {
+            const int bw = s.length() * 6 + 8;
+            chamfer(x, y, bw, 12);
+            text(x + 4, y + 2, s);
+        };
+        struct HRow { const char* key; const char* desc; };
+        static const HRow rows[] = {
+            {"[ F1-F5 ]", "SWITCH TABS (TRACKS..MASTER)"},
+            {"[ 1 - 8 ]", "SELECT TRACK (2x = 9-16)"},
+            {"[ ARROWS ]", "NAVIGATE GRID / TABS"},
+            {"[ TAB ]", "CYCLE TABS (Q / E)"},
+            {"[ ENTER ]", "OPEN / ACTIVATE / CONFIRM"},
+            {"[ ESC ]", "CLOSE MODAL / BACK"},
+            {"[ P ]", "PRESET BROWSER"},
+            {"[ I ]", "AUDIO & MIDI I/O"},
+            {"[ O ]", "OLED PALETTE"},
+            {"[ M ]", "CHANGE MODULE"},
+            {"[ F ]", "AUTO-FOLLOW MIDI TRACK"},
+            {"[ C ]", "CC FOCUS (SCREEN vs SYNTH)"},
+        };
+        int ry = 66;
+        for (const auto& r : rows) {
+            badge(42, ry, r.key);
+            text(180, ry + 2, r.desc);
+            ry += 16;
+        }
     }
 
     if (presetBrowser_) drawPresetBrowser();
