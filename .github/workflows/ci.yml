@@ -45,11 +45,11 @@ jobs:
           cp README.md LICENSE third_party/THIRD_PARTY_NOTICES.md dist/
       - name: Package (Windows)
         if: runner.os == 'Windows'
+        shell: bash
         run: |
-          mkdir dist
-          copy "build\Expander_artefacts\Release\Digispander.exe" dist\
-          copy README.md LICENSE dist\
-          copy third_party\THIRD_PARTY_NOTICES.md dist\
+          mkdir -p dist
+          cp "$(find build -name 'Digispander.exe' -type f | head -1)" dist/
+          cp README.md LICENSE third_party/THIRD_PARTY_NOTICES.md dist/
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
