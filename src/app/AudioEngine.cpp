@@ -33,6 +33,7 @@ void AudioEngine::prepare(double sampleRate, int maxBlock) {
     chanL_.assign(static_cast<size_t>(maxBlock), 0.0f);
     chanR_.assign(static_cast<size_t>(maxBlock), 0.0f);
     scBuf_.assign(static_cast<size_t>(maxBlock), 0.0f);
+    silent_.assign(static_cast<size_t>(maxBlock), 0.0f);
     chanEvents_.reserve(256);
     arpEvents_.reserve(256);
     workEvents_.reserve(512);
@@ -218,6 +219,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         const double gl = fx.gain * std::sqrt(0.5 * (1.0 - p));
         const double gr = fx.gain * std::sqrt(0.5 * (1.0 + p));
         float peak = 0.0f;
+        if (inL == nullptr) inL = silent_.data();  // profile may exceed real ports
+        if (inR == nullptr) inR = inL;
         for (int i = 0; i < frames; ++i) {
             trackL_[static_cast<size_t>(i)] = static_cast<float>(inL[i] * gl);
             trackR_[static_cast<size_t>(i)] = static_cast<float>(inR[i] * gr);
@@ -355,6 +358,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         const int t = scSrc - 1;
         const float* inL = trackInputs[stereo ? 2 * t : t];
         const float* inR = stereo ? trackInputs[2 * t + 1] : trackInputs[t];
+        if (inL == nullptr) inL = silent_.data();
+        if (inR == nullptr) inR = inL;
         for (int i = 0; i < frames; ++i)
             scBuf_[static_cast<size_t>(i)] = static_cast<float>(0.5 * (inL[i] + inR[i]));
     }

@@ -140,6 +140,7 @@ private:
     std::vector<float> trackL_, trackR_;
     std::vector<float> chanL_, chanR_;
     std::vector<float> scBuf_;  // pre-allocated mono sidechain detector
+    std::vector<float> silent_;  // zero buffer for absent track inputs
     std::vector<MidiEvent> chanEvents_;
     std::vector<MidiEvent> arpEvents_;  // arpeggiator output (preallocated, RT-safe)
     std::vector<MidiEvent> pendingNoteOffs_;  // deferred same-block NoteOffs (min gate)
