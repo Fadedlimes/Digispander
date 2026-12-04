@@ -51,6 +51,7 @@ private:
     void dither(int x, int y, int w, int h, int level);
     void shadow(int x, int y, int w, int h);
     void clearBox(int x, int y, int w, int h);
+    void icon(int x, int y, const unsigned char* data);
     void text(int x, int y, const juce::String& s, int scale = 1);
     void present(juce::Graphics& g);
 
@@ -91,8 +92,8 @@ private:
     AudioBackend& audio_;
     MidiInputRouter& midiIn_;
 
-    static constexpr int kVW = 320;
-    static constexpr int kVH = 240;
+    static constexpr int kVW = 480;
+    static constexpr int kVH = 360;
     std::vector<bool> fb_;
     juce::Image img_;  // pre-allocated 320x240 RGB, reused every frame
     int scale_ = 2;

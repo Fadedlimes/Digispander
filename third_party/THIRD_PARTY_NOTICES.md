@@ -27,3 +27,12 @@ copyright and license attribution are retained in the source headers.
 ## Overwitch
 - Optional Linux multitrack bridge (https://github.com/dagargo/overwitch),
   used at runtime, not vendored.
+
+## UI assets (baked into `src/ui/assets/`)
+- **DINOBYTE** 6×8 bitmap font by `mby` — **CC-BY 4.0**
+  (https://mby.itch.io/dinobyte). Sliced from the CP437 PNG sheet into
+  `DinobyteFont.h`. Attribution required; a copy of the license is at
+  https://creativecommons.org/licenses/by/4.0/.
+- **Kenney 1-Bit Pack** and **Kenney Input Prompts Pixel 1-Bit** by Kenney
+  (https://kenney.nl) — **CC0 1.0** (public domain). Subsets baked into
+  `KenneyIcons.h` and `Keycaps.h`.

@@ -8,44 +8,19 @@
 #include "MidiClock.h"
 #include "MidiInputRouter.h"
 #include "ParameterMap.h"
+#include "assets/DinobyteFont.h"
 #include "PresetStore.h"
 #include "granular/GranularModule.h"
 
 namespace expander {
 
 namespace {
-struct Glyph { char c; unsigned char rows[5]; };
-const Glyph kFont[] = {
-    {'A', {0b010,0b101,0b111,0b101,0b101}}, {'B',{0b110,0b101,0b110,0b101,0b110}},
-    {'C', {0b011,0b100,0b100,0b100,0b011}}, {'D',{0b110,0b101,0b101,0b101,0b110}},
-    {'E', {0b111,0b100,0b110,0b100,0b111}}, {'F',{0b111,0b100,0b110,0b100,0b100}},
-    {'G', {0b011,0b100,0b101,0b101,0b011}}, {'H',{0b101,0b101,0b111,0b101,0b101}},
-    {'I', {0b111,0b010,0b010,0b010,0b111}}, {'J',{0b001,0b001,0b001,0b101,0b010}},
-    {'K', {0b101,0b101,0b110,0b101,0b101}}, {'L',{0b100,0b100,0b100,0b100,0b111}},
-    {'M', {0b101,0b111,0b111,0b101,0b101}}, {'N',{0b101,0b111,0b111,0b111,0b101}},
-    {'O', {0b010,0b101,0b101,0b101,0b010}}, {'P',{0b110,0b101,0b110,0b100,0b100}},
-    {'Q', {0b010,0b101,0b101,0b111,0b011}}, {'R',{0b110,0b101,0b110,0b101,0b101}},
-    {'S', {0b011,0b100,0b010,0b001,0b110}}, {'T',{0b111,0b010,0b010,0b010,0b010}},
-    {'U', {0b101,0b101,0b101,0b101,0b111}}, {'V',{0b101,0b101,0b101,0b101,0b010}},
-    {'W', {0b101,0b101,0b111,0b111,0b101}}, {'X',{0b101,0b101,0b010,0b101,0b101}},
-    {'Y', {0b101,0b101,0b010,0b010,0b010}}, {'Z',{0b111,0b001,0b010,0b100,0b111}},
-    {'0', {0b111,0b101,0b101,0b101,0b111}}, {'1',{0b010,0b110,0b010,0b010,0b111}},
-    {'2', {0b111,0b001,0b111,0b100,0b111}}, {'3',{0b111,0b001,0b111,0b001,0b111}},
-    {'4', {0b101,0b101,0b111,0b001,0b001}}, {'5',{0b111,0b100,0b111,0b001,0b111}},
-    {'6', {0b111,0b100,0b111,0b101,0b111}}, {'7',{0b111,0b001,0b001,0b001,0b001}},
-    {'8', {0b111,0b101,0b111,0b101,0b111}}, {'9',{0b111,0b101,0b111,0b001,0b111}},
-    {' ', {0,0,0,0,0}}, {'-',{0,0,0b111,0,0}}, {'/',{0b001,0b001,0b010,0b100,0b100}},
-    {':', {0,0b010,0,0b010,0}}, {'.', {0,0,0,0,0b010}}, {'[',{0b110,0b100,0b100,0b100,0b110}},
-    {']', {0b011,0b001,0b001,0b001,0b011}}, {'#',{0b101,0b111,0b101,0b111,0b101}},
-    {'?', {0b110,0b001,0b010,0,0b010}}, {'!', {0b010,0b010,0b010,0,0b010}},
-    {'>', {0b100,0b010,0b001,0b010,0b100}}, {'<',{0b001,0b010,0b100,0b010,0b001}},
-    {'=', {0,0b111,0,0b111,0}}, {'+', {0,0b010,0b111,0b010,0}}, {'*',{0b101,0b010,0b111,0b010,0b101}},
-    {',', {0,0,0,0b010,0b100}}, {'(',{0b001,0b010,0b010,0b010,0b001}}, {')',{0b100,0b010,0b010,0b010,0b100}},
-};
-const Glyph* findGlyph(char c) {
-    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    for (const auto& g : kFont) if (g.c == c) return &g;
-    return &kFont[0];
+// DINOBYTE 6x8 (assets::kDinobyte). ASCII 32..127, bit5=leftmost.
+inline const unsigned char* findGlyph(char c) {
+    int idx = static_cast<unsigned char>(c) - 32;
+    if (idx < 0) idx = 0;
+    if (idx > 95) idx = 95;
+    return assets::kDinobyte[idx];
 }
 }  // namespace
 
@@ -68,8 +43,11 @@ ExpanderEditor::~ExpanderEditor() { stopTimer(); }
 void ExpanderEditor::clear() { std::fill(fb_.begin(), fb_.end(), false); }
 
 void ExpanderEditor::px(int x, int y) {
-    if (x < 0 || y < 0 || x >= kVW || y >= kVH) return;
-    fb_[static_cast<size_t>(y) * kVW + x] = true;
+    // Logical 320x240 coords -> 480x360 canvas (1.5x; integer 3x at 960x720).
+    const int fx = x * 3 / 2;
+    const int fy = y * 3 / 2;
+    if (fx < 0 || fy < 0 || fx >= kVW || fy >= kVH) return;
+    fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = true;
 }
 void ExpanderEditor::rect(int x, int y, int w, int h) {
     hline(x, y, w); hline(x, y + h - 1, w); vline(x, y, h); vline(x + w - 1, y, h);
@@ -109,22 +87,33 @@ void ExpanderEditor::shadow(int x, int y, int w, int h) {
 
 void ExpanderEditor::clearBox(int x, int y, int w, int h) {
     for (int yy = y; yy < y + h; ++yy)
-        for (int xx = x; xx < x + w; ++xx)
-            if (xx >= 0 && xx < kVW && yy >= 0 && yy < kVH)
-                fb_[static_cast<size_t>(yy) * kVW + static_cast<size_t>(xx)] = false;
+        for (int xx = x; xx < x + w; ++xx) {
+            const int fx = xx * 3 / 2, fy = yy * 3 / 2;
+            if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH)
+                fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = false;
+        }
+}
+
+void ExpanderEditor::icon(int x, int y, const unsigned char* d) {
+    for (int r = 0; r < 16; ++r) {
+        const unsigned char b0 = d[r * 2], b1 = d[r * 2 + 1];
+        for (int gx = 0; gx < 16; ++gx)
+            if (gx < 8 ? (b0 & (1 << (7 - gx))) : (b1 & (1 << (15 - gx))))
+                px(x + gx, y + r);
+    }
 }
 
 void ExpanderEditor::text(int x, int y, const juce::String& s, int scale) {
     int cx = x;
     for (int i = 0; i < s.length(); ++i) {
-        const Glyph* g = findGlyph(s[i]);
-        for (int r = 0; r < 5; ++r)
-            for (int cbit = 0; cbit < 3; ++cbit)
-                if (g->rows[r] & (1 << (2 - cbit)))
+        const unsigned char* g = findGlyph(s[i]);
+        for (int r = 0; r < 8; ++r)
+            for (int cbit = 0; cbit < 6; ++cbit)
+                if (g[r] & (1 << (5 - cbit)))
                     for (int sy = 0; sy < scale; ++sy)
                         for (int sx = 0; sx < scale; ++sx)
                             px(cx + cbit * scale + sx, y + r * scale + sy);
-        cx += 4 * scale;
+        cx += 6 * scale;
     }
 }
 
@@ -288,7 +277,8 @@ void ExpanderEditor::deletePresetAt(int index) {
 
 void ExpanderEditor::drawPresetBrowser() {
     auto P = [&](int x, int y, bool on) {
-        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
+        const int fx = x * 3 / 2, fy = y * 3 / 2;
+        if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH) fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = on;
     };
     auto R = [&](int x, int y, int w, int h, bool on) {
         for (int yy = y; yy < y + h; ++yy)
@@ -297,11 +287,11 @@ void ExpanderEditor::drawPresetBrowser() {
     auto T = [&](int x, int y, const juce::String& s, bool on) {
         int cx = x;
         for (int i = 0; i < s.length(); ++i) {
-            const Glyph* g = findGlyph(s[i]);
-            for (int r = 0; r < 5; ++r)
-                for (int cbit = 0; cbit < 3; ++cbit)
-                    if (g->rows[r] & (1 << (2 - cbit))) P(cx + cbit, y + r, on);
-            cx += 4;
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r)
+                for (int cbit = 0; cbit < 6; ++cbit)
+                        if (g[r] & (1 << (5 - cbit))) P(cx + cbit, y + r, on);
+            cx += 6;
         }
     };
     const int bx = 26, by = 22, bw = 268, bh = 196;
@@ -382,7 +372,8 @@ void ExpanderEditor::applyIoSelection() {
 
 void ExpanderEditor::drawIoModal() {
     auto P = [&](int x, int y, bool on) {
-        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
+        const int fx = x * 3 / 2, fy = y * 3 / 2;
+        if (fx >= 0 && fx < kVW && fy >= 0 && fy < kVH) fb_[static_cast<size_t>(fy) * kVW + static_cast<size_t>(fx)] = on;
     };
     auto R = [&](int x, int y, int w, int h, bool on) {
         for (int yy = y; yy < y + h; ++yy)
@@ -391,11 +382,11 @@ void ExpanderEditor::drawIoModal() {
     auto T = [&](int x, int y, const juce::String& s, bool on) {
         int cx = x;
         for (int i = 0; i < s.length(); ++i) {
-            const Glyph* g = findGlyph(s[i]);
-            for (int r = 0; r < 5; ++r)
-                for (int cbit = 0; cbit < 3; ++cbit)
-                    if (g->rows[r] & (1 << (2 - cbit))) P(cx + cbit, y + r, on);
-            cx += 4;
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r)
+                for (int cbit = 0; cbit < 6; ++cbit)
+                        if (g[r] & (1 << (5 - cbit))) P(cx + cbit, y + r, on);
+            cx += 6;
         }
     };
     const int bx = 26, by = 22, bw = 268, bh = 196;
