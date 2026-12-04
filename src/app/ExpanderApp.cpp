@@ -167,7 +167,7 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
             if (p == "--shot-help") editor_->debugShowHelp();
             if (p == "--shot-map") editor_->debugOpenMap();
             if (p.startsWith("--shot-mode=")) editor_->debugSetMode(p.substring(11).getIntValue());
-            if (p.startsWith("--shot-pdcurve=")) editor_->debugSetParam(2, p.substring(15).getIntValue() / 5.0);
+            if (p.startsWith("--shot-pdcurve=")) editor_->debugSetParam(1, p.substring(15).getIntValue() / 5.0);
             if (p.startsWith("--shot-amount=")) editor_->debugSetParam(0, p.substring(13).getIntValue() / 127.0);
         }
         juce::Image out(juce::Image::RGB, 960, 720, true);

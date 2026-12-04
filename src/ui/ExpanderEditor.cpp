@@ -754,28 +754,32 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
 void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type, double amount) {
     rect(x, y, w, h);
     const int n = w - 2;
-    const int amp = h / 2 - 3;
-    const int cy = y + h / 2;
-    amount = std::clamp(amount, 0.0, 1.0);
-    auto shape = [&](double t) -> double {
+    const int midY = y + h / 2;
+    const double amp = h * 0.42;
+    const double eff = std::max(0.7, std::clamp(amount, 0.0, 1.0));  // always clearly visible
+    const double P = 6.283185307179586;
+    auto sampleAt = [&](double t) -> double {
         const double p = t - std::floor(t);
-        const double P = 6.283185307179586;
+        double wp;
         switch (type) {
-            case 0: return 2.0 * p - 1.0;  // SAW: rising ramp
-            case 1: return std::tanh((p - 0.5) * (2.0 + amount * 10.0));  // SQR: squared inflection
-            case 2: { const double pw = 0.08 + amount * 0.30; return (p < pw) ? 1.0 : -1.0; }  // PULSE
-            case 3: return std::sin(2.0 * P * p);  // DBL: double sine (2 peaks)
-            case 4: return (p < 0.5) ? std::sin(P * p) : 0.0;  // HALF: rectified dome
-            default: return std::sin(P * p) * std::exp(-p * (1.0 + amount * 5.0));  // RES: resonant ring
+            case 0: wp = p + eff * (std::min(2.0 * p, 0.5) + 0.6666667 * std::max(p - 0.25, 0.0) - p); break;  // SAW
+            case 1: wp = p + eff * (std::min(2.0 * p, 0.5) + 2.0 * std::max(p - 0.75, 0.0) - p); break;  // SQR
+            case 2: { const double pw = 0.1 + eff * 0.8; wp = (p < pw) ? (p / pw) * 0.5 : 0.5; break; }    // PULSE
+            case 3: wp = 2.0 * p; break;                                                                       // DBL
+            case 4: wp = (p < 0.5) ? 2.0 * p : 0.0; break;                                                     // HALF
+            default: wp = 4.0 * p; break;                                                                      // RES
         }
+        double s = -std::cos(P * wp);
+        if (type == 5) s *= std::exp(-t * 1.5);  // RES resonant decay
+        return s;
     };
-    int prevY = cy - static_cast<int>(shape(0.0) * amp);
+    int prevY = midY - static_cast<int>(sampleAt(0.0) * amp);
     for (int i = 0; i < n; ++i) {
-        const double t = static_cast<double>(i) / n * 2.0;  // 2 cycles
+        const double t = static_cast<double>(i) / n * 2.0;  // 2 complete cycles
         const int xx = x + 1 + i;
-        const int py = cy - static_cast<int>(shape(t) * amp);
+        const int py = midY - static_cast<int>(sampleAt(t) * amp);
         px(xx, py);
-        if (std::abs(py - prevY) > 2) vline(xx, std::min(py, prevY), std::abs(py - prevY));
+        if (std::abs(py - prevY) > 1) vline(xx, std::min(py, prevY), std::abs(py - prevY));
         prevY = py;
     }
 }
