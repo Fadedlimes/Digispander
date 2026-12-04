@@ -26,7 +26,9 @@ public:
     const juce::String& openedIdentifier() const { return openedId_; }
 
     // Test hook: dispatch a message through the same path the ALSA callback uses.
-    void dispatch(const juce::MidiMessage& m) { handleIncomingMidiMessage(nullptr, m); }
+    void dispatch(const juce::MidiMessage& m);
+    // Test hook: dispatch with an explicit clock timestamp (seconds) — deterministic.
+    void dispatchAt(const juce::MidiMessage& m, double nowSeconds);
     // Test hook: bind a ring without opening a real device.
     void bindRing(MidiRingBuffer& ring) { ring_ = &ring; }
 

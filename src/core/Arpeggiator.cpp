@@ -140,7 +140,7 @@ int Arpeggiator::emit(MidiEvent* out, int cap, int count, MidiEvent::Type type, 
 
 int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap, int frames) {
     const double dt = 1.0 / sr_;
-    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+    const double nowSeconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     const uint32_t rseq = g_midiClock.resetSeq.load(std::memory_order_relaxed);
     if (rseq != lastResetSeq_) { lastResetSeq_ = rseq; phase_ = 0.0; step_ = 0; }
@@ -165,8 +165,7 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
     }
 
     // Effective tempo: external MIDI Clock when flowing, else internal BPM.
-    const bool clkActive = g_midiClock.active.load(std::memory_order_relaxed) != 0 &&
-                           (nowMs - g_midiClock.lastTickMs.load(std::memory_order_relaxed)) < 1000;
+    const bool clkActive = g_midiClock.isActive(nowSeconds);
     const double extBpm = g_midiClock.bpm.load(std::memory_order_relaxed);
     double bpm = (clkActive && extBpm > 1.0) ? extBpm : bpmInternal_;
     bpm = std::clamp(bpm, 40.0, 240.0);

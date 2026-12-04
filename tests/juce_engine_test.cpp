@@ -81,11 +81,15 @@ int main() {
         ae.setChannelParam(0, 9, 0.0);           // plucky tb303
         ae.setChannelParam(0, 10, 0.0);
 
-        // 24 PPQN at 130 BPM -> one tick every 19.23 ms.
-        for (int i = 0; i < 8; ++i) {
-            arouter.dispatch(juce::MidiMessage::midiClock());
-            std::this_thread::sleep_for(std::chrono::milliseconds(19));
-        }
+        // 24 PPQN at 130 BPM -> one tick every dt seconds. Drive with exact stepped
+        // timestamps (no sleeps) so the test is fully deterministic on any runner.
+        const double dt = 60.0 / (130.0 * 24.0);
+        // Base 10s in the future so lastTickMs stays "fresh" for the whole render
+        // (the arp's isActive timeout is 1s), independent of how fast/slow CI runs.
+        const double base = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count() + 10.0;
+        for (int i = 0; i < 8; ++i)
+            arouter.dispatchAt(juce::MidiMessage::midiClock(), base + i * dt);
         arouter.dispatch(juce::MidiMessage::noteOn(1, 60, (juce::uint8) 100));
         CHECK(std::fabs(g_midiClock.bpm.load() - 130.0) < 10.0);
 

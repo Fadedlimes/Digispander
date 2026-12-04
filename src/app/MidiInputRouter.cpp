@@ -49,34 +49,22 @@ void MidiInputRouter::stop() {
 void MidiInputRouter::handleIncomingMidiMessage(juce::MidiInput* source,
                                                 const juce::MidiMessage& m) {
     (void)source;
-    // MIDI Clock (0xF8, 24 PPQN): measure tempo into the shared lock-free state and
-    // never flood the ring. Start (0xFA) resets arp phase; Stop (0xFC) clears active.
-    if (m.isMidiClock()) {
-        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (lastClockMs_ != 0) {
-            const double dt = static_cast<double>(now - lastClockMs_);
-            if (dt > 0.5 && dt < 500.0) {
-                clockIntervalMs_ = (clockIntervalMs_ <= 0.0) ? dt : (0.9 * clockIntervalMs_ + 0.1 * dt);
-                const double bpm = midiClockBpm(clockIntervalMs_);
-                if (bpm > 1.0) g_midiClock.bpm.store(bpm, std::memory_order_relaxed);
-            }
-        }
-        lastClockMs_ = now;
-        g_midiClock.lastTickMs.store(now, std::memory_order_relaxed);
-        g_midiClock.active.store(1, std::memory_order_relaxed);
-        return;
-    }
-    if (m.isMidiStart()) {
-        g_midiClock.resetSeq.fetch_add(1, std::memory_order_relaxed);
-        lastClockMs_ = 0;
-        clockIntervalMs_ = 0.0;
-        return;
-    }
-    if (m.isMidiStop()) {
-        g_midiClock.active.store(0, std::memory_order_relaxed);
-        return;
-    }
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    dispatchAt(m, std::chrono::duration<double>(now).count());
+}
+
+void MidiInputRouter::dispatch(const juce::MidiMessage& m) {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    dispatchAt(m, std::chrono::duration<double>(now).count());
+}
+
+void MidiInputRouter::dispatchAt(const juce::MidiMessage& m, double nowSeconds) {
+    // MIDI Clock (0xF8, 24 PPQN): feed the shared lock-free state with an explicit
+    // timestamp (deterministic in tests) and never flood the ring. Start (0xFA)
+    // resets arp phase; Stop (0xFC) clears active.
+    if (m.isMidiClock()) { g_midiClock.onTickAt(nowSeconds); return; }
+    if (m.isMidiStart()) { g_midiClock.start(); return; }
+    if (m.isMidiStop()) { g_midiClock.stop(); return; }
     // Drop remaining realtime / active-sense / syssex so they never reach the ring.
     if (m.isActiveSense() || m.isSysEx() ||
         m.isSongPositionPointer() || m.isQuarterFrame() || m.isFullFrame() ||
