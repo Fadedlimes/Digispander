@@ -78,6 +78,8 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("masterScHpf", s.masterScHpf);
     obj->setProperty("masterCompMix", s.masterCompMix);
     obj->setProperty("usbSend", s.usbSend);
+    obj->setProperty("audioDevice", juce::String(s.audioDevice));
+    obj->setProperty("midiDevice", juce::String(s.midiDevice));
     obj->setProperty("ccBank", s.ccBank);
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
     return juce::var(obj.get());
@@ -153,6 +155,8 @@ Session SessionJson::fromVar(const juce::var& v) {
     getD("masterScHpf", s.masterScHpf);
     getD("masterCompMix", s.masterCompMix);
     if (obj->hasProperty("usbSend")) s.usbSend = obj->getProperty("usbSend");
+    if (obj->hasProperty("audioDevice")) s.audioDevice = obj->getProperty("audioDevice").toString().toStdString();
+    if (obj->hasProperty("midiDevice")) s.midiDevice = obj->getProperty("midiDevice").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");

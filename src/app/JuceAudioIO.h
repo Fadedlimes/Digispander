@@ -25,7 +25,7 @@ public:
     int blockSize() const override { return block_; }
     DeviceProfile detectedProfile() const override { return detected_; }
     const std::vector<std::string>& trackPortNames() const override { return trackPortNames_; }
-    std::vector<std::string> outputDevices() const override;
+    std::vector<std::string> outputDevices() override;
     void setOutputDevice(const std::string& name) override;
 
 private:

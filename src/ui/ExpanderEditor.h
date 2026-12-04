@@ -34,6 +34,7 @@ public:
     void debugConfigure(int tab, int page, int masterPage, int channel, const juce::String& moduleId);
     void debugCycleModule() { handleHit(H_MODULE, 0); }
     void debugOpenPresetBrowser() { openPresetBrowser(); }
+    void debugOpenIoModal() { openIoModal(); }
 
 private:
     void timerCallback() override;
@@ -69,6 +70,11 @@ private:
     void drawPresetBrowser();
     void openPresetBrowser();
     void closePresetBrowser();
+    void drawIoModal();
+    void openIoModal();
+    void closeIoModal();
+    void refreshIoLists();
+    void applyIoSelection();
     void refreshPresetList();
     void loadPresetAt(int index);
     void savePresetNamed();
@@ -122,6 +128,13 @@ private:
     int presetIndex_ = 0;
     juce::String presetName_;
 
+    // [I/O] device picker modal.
+    bool ioModal_ = false;
+    int ioSection_ = 0;  // 0 = AUDIO, 1 = MIDI
+    std::vector<std::string> ioAudio_;
+    std::vector<std::pair<juce::String, juce::String>> ioMidi_;  // {name, identifier}
+    int ioIndex_ = 0;
+
     unsigned int lastNoteOn_ = 0;
     unsigned int lastCc_ = 0;
     float noteFlash_ = 0.0f;
@@ -129,7 +142,7 @@ private:
     enum HitAction {
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
-        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL
+        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD
     };
 };
 

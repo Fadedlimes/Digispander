@@ -24,17 +24,49 @@ juce::Array<juce::MidiDeviceInfo> MidiInputRouter::availableDevices() {
 bool MidiInputRouter::start(MidiRingBuffer& ring, const juce::String& identifier) {
     stop();
     ring_ = &ring;
-    input_ = juce::MidiInput::openDevice(identifier, this);
-    if (input_ == nullptr) {
-        std::fprintf(stderr, "[midi] openDevice FAILED for '%s'\n", identifier.toRawUTF8());
+    deviceId_ = identifier.toStdString();
+    auto openOne = [&](const juce::MidiDeviceInfo& d) -> bool {
+        input_ = juce::MidiInput::openDevice(d.identifier, this);
+        if (!input_) return false;
+        openedId_ = d.identifier;
+        selectedName_ = d.name.toStdString();
+        input_->start();
+        std::fprintf(stderr, "[midi] opened '%s' and started\n", d.name.toRawUTF8());
+        return true;
+    };
+    if (identifier == "ALL") {
+        for (const auto& d : availableDevices()) {
+            auto p = juce::MidiInput::openDevice(d.identifier, this);
+            if (p != nullptr) { p->start(); allInputs_.push_back(std::move(p)); }
+        }
+        selectedName_ = "ALL MIDI INPUTS";
+        if (allInputs_.empty()) { ring_ = nullptr; return false; }
+        std::fprintf(stderr, "[midi] opened ALL (%zu inputs)\n", allInputs_.size());
+        return true;
+    }
+    if (identifier.isEmpty()) {
+        // AUTO: prefer a Digitakt device, else the first available.
+        for (const auto& d : availableDevices())
+            if (d.name.containsIgnoreCase("Digitakt")) { if (openOne(d)) return true; }
+        const auto devs = availableDevices();
+        if (!devs.isEmpty() && openOne(devs[0])) return true;
         ring_ = nullptr;
         return false;
     }
-    openedId_ = identifier;
-    input_->start();
-    std::fprintf(stderr, "[midi] opened '%s' (id='%s') and started\n",
-                 identifier.toRawUTF8(), identifier.toRawUTF8());
-    return true;
+    for (const auto& d : availableDevices())
+        if (d.identifier == identifier) { if (openOne(d)) return true; }
+    std::fprintf(stderr, "[midi] device '%s' not found\n", identifier.toRawUTF8());
+    ring_ = nullptr;
+    return false;
+}
+
+void MidiInputRouter::selectDevice(const std::string& identifier) {
+    deviceId_ = identifier;
+    if (ring_ != nullptr) {
+        MidiRingBuffer* r = ring_;
+        stop();
+        start(*r, juce::String(identifier));
+    }
 }
 
 void MidiInputRouter::stop() {
@@ -42,6 +74,7 @@ void MidiInputRouter::stop() {
         input_.reset();
         std::fprintf(stderr, "[midi] stopped '%s'\n", openedId_.toRawUTF8());
     }
+    allInputs_.clear();
     openedId_ = juce::String();
     ring_ = nullptr;
 }

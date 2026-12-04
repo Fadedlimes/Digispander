@@ -183,6 +183,7 @@ target_sources(expander_juce_test PRIVATE
     tests/juce_engine_test.cpp
     src/app/MidiInputRouter.cpp
     src/app/PresetStore.cpp
+    src/app/SessionJson.cpp
 )
 
 target_include_directories(expander_juce_test PRIVATE

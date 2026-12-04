@@ -33,6 +33,22 @@ It does two things:
 - **Linux fallback:** `--juce-audio` forces the JUCE backend; `--audio-device=NAME`
   picks a specific output device.
 
+## Running pre-built downloads
+
+Every push uploads per-platform builds to GitHub Actions
+([Actions](../../actions)), and pushing a `v*` tag (e.g. `v0.1.0-beta`)
+attaches zipped packages to a [Release](../../releases):
+
+- **Linux** (`Digispander-linux-x64.zip`): unzip, `chmod +x Digispander`,
+  then run `./Digispander` (needs JACK/PipeWire + Overwitch for Digitakt I/O).
+- **macOS** (`Digispander-macos.zip`): unzip and open `Digispander.app`. The
+  app is unsigned, so either Right-Click → **Open**, or run
+  `xattr -cr Digispander.app` in Terminal to clear the quarantine flag.
+- **Windows** (`Digispander-windows-x64.zip`): unzip and run `Digispander.exe`.
+  If SmartScreen appears, choose **More info → Run anyway**.
+
+No compiler or CMake needed for these.
+
 ## Build (all platforms)
 
 ```bash

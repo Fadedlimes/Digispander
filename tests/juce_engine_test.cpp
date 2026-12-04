@@ -14,6 +14,7 @@
 #include "ModuleRegistry.h"
 #include "PresetStore.h"
 #include "RegisterModules.h"
+#include "SessionJson.h"
 
 using namespace expander;
 
@@ -147,6 +148,25 @@ int main() {
         PresetStore::seedFactory("vapoly");
         auto lst = PresetStore::list("vapoly");
         CHECK(lst.size() >= 3);
+    }
+
+    // ---- Device selection persistence + MIDI router ALL/AUTO logic ----
+    {
+        Session s;
+        s.audioDevice = "My Audio Interface";
+        s.midiDevice = "ALL";
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(t.audioDevice == "My Audio Interface");
+        CHECK(t.midiDevice == "ALL");
+    }
+    {
+        MidiRingBuffer ring;
+        MidiInputRouter r;
+        r.selectDevice("ALL");  // no real device needed; selection is stored
+        r.start(ring, "ALL");   // opens all available (none on CI) -> deterministic name
+        CHECK(r.selectedDeviceName() == "ALL MIDI INPUTS");
+        r.stop();
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

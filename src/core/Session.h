@@ -45,6 +45,8 @@ struct Session {
     double masterScHpf = 0.0;    // Hz
     double masterCompMix = 1.0;
     bool usbSend = true;
+    std::string audioDevice;   // empty = default; JuceAudioIO output device name
+    std::string midiDevice;    // empty = AUTO (Digitakt); "ALL" or a device identifier
 
     void reset();
 };

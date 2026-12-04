@@ -113,6 +113,7 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
     cfg.connectLocal = true;
     cfg.connectUsb = true;
     cfg.preferJuce = params.contains("--juce-audio");
+    cfg.deviceName = session_.audioDevice;  // persisted GUI choice
     for (const auto& p : getCommandLineParameterArray())
         if (p.startsWith("--audio-device=")) cfg.deviceName = p.substring(15).toStdString();
     if (!cfg.preferJuce) {
@@ -156,8 +157,10 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
 
     // Offscreen render (no window / X server needed): used for headless screenshots.
     if (shotMode && shotFile.isNotEmpty()) {
-        for (const auto& p : juce::JUCEApplicationBase::getCommandLineParameterArray())
+        for (const auto& p : juce::JUCEApplicationBase::getCommandLineParameterArray()) {
             if (p == "--shot-preset") editor_->debugOpenPresetBrowser();
+            if (p == "--shot-io") editor_->debugOpenIoModal();
+        }
         juce::Image out(juce::Image::RGB, 960, 720, true);
         juce::Graphics g(out);
         g.fillAll(juce::Colours::black);
@@ -230,15 +233,12 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
         }
     }
 
-    const auto devices = MidiInputRouter::availableDevices();
-    for (const auto& d : devices) {
-        if (d.name.containsIgnoreCase("Digitakt")) {
-            if (midiIn_.start(midi_, d.identifier)) {
-                std::fprintf(stderr, "[expander] MIDI input: %s\n",
-                             d.name.toRawUTF8());
-            }
-            break;
-        }
+    // MIDI input: honour the persisted selection (empty = AUTO/Digitakt, "ALL", or id).
+    if (midiIn_.start(midi_, juce::String(session_.midiDevice))) {
+        std::fprintf(stderr, "[expander] MIDI input: %s\n",
+                     midiIn_.selectedDeviceName().c_str());
+    } else {
+        std::fprintf(stderr, "[expander] no MIDI input opened\n");
     }
 }
 

@@ -6,6 +6,7 @@
 
 #include "ModuleRegistry.h"
 #include "MidiClock.h"
+#include "MidiInputRouter.h"
 #include "ParameterMap.h"
 #include "PresetStore.h"
 #include "granular/GranularModule.h"
@@ -138,6 +139,8 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSLOAD: loadPresetAt(arg); break;
         case H_PRSSAVE: presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); break;
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
+        case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
+        case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
         case H_USB: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
         case H_CCBANK: {
             session_.ccBank ^= 1;
@@ -303,6 +306,88 @@ void ExpanderEditor::drawPresetBrowser() {
         T(bx + bw - 92, by + 6, "[SAVE]", true); addHit(bx + bw - 92, by + 4, 40, 9, H_PRSSAVE, 0);
         T(bx + bw - 46, by + 6, "[DEL]", true);  addHit(bx + bw - 46, by + 4, 30, 9, H_PRSDEL, 0);
     }
+}
+
+void ExpanderEditor::refreshIoLists() {
+    ioAudio_.clear();
+    for (const auto& n : audio_.outputDevices()) ioAudio_.push_back(n);
+    if (ioAudio_.empty()) ioAudio_.push_back("(default)");
+    ioMidi_.clear();
+    ioMidi_.push_back({"AUTO (DIGITAKT)", juce::String()});
+    ioMidi_.push_back({"ALL MIDI INPUTS", juce::String("ALL")});
+    for (const auto& d : MidiInputRouter::availableDevices())
+        ioMidi_.push_back({d.name, d.identifier});
+    ioIndex_ = 0;
+}
+
+void ExpanderEditor::openIoModal() {
+    ioModal_ = true;
+    ioSection_ = 0;
+    refreshIoLists();
+    repaint();
+}
+
+void ExpanderEditor::closeIoModal() {
+    ioModal_ = false;
+    repaint();
+}
+
+void ExpanderEditor::applyIoSelection() {
+    if (ioSection_ == 0) {
+        if (ioIndex_ >= 0 && ioIndex_ < static_cast<int>(ioAudio_.size())) {
+            audio_.setOutputDevice(ioAudio_[static_cast<size_t>(ioIndex_)]);
+            session_.audioDevice = ioAudio_[static_cast<size_t>(ioIndex_)];
+        }
+    } else {
+        if (ioIndex_ >= 0 && ioIndex_ < static_cast<int>(ioMidi_.size())) {
+            const auto& p = ioMidi_[static_cast<size_t>(ioIndex_)];
+            midiIn_.selectDevice(p.second.toStdString());
+            session_.midiDevice = p.second.toStdString();
+        }
+    }
+    closeIoModal();
+}
+
+void ExpanderEditor::drawIoModal() {
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int yy = y; yy < y + h; ++yy)
+            for (int xx = x; xx < x + w; ++xx) P(xx, yy, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const Glyph* g = findGlyph(s[i]);
+            for (int r = 0; r < 5; ++r)
+                for (int cbit = 0; cbit < 3; ++cbit)
+                    if (g->rows[r] & (1 << (2 - cbit))) P(cx + cbit, y + r, on);
+            cx += 4;
+        }
+    };
+    const int bx = 26, by = 22, bw = 268, bh = 196;
+    R(bx, by, bw, bh, true);
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);
+    T(bx + 6, by + 6, ioSection_ == 0 ? "AUDIO OUTPUT" : "MIDI INPUT", true);
+    const int n = (ioSection_ == 0) ? static_cast<int>(ioAudio_.size())
+                                    : static_cast<int>(ioMidi_.size());
+    const int maxShow = 9;
+    const int start = std::clamp(ioIndex_ - maxShow / 2, 0, std::max(0, n - maxShow));
+    for (int r = 0; r < maxShow && start + r < n; ++r) {
+        const int idx = start + r;
+        const int ly = by + 20 + r * 12;
+        juce::String label = (ioSection_ == 0) ? juce::String(ioAudio_[static_cast<size_t>(idx)])
+                                               : ioMidi_[static_cast<size_t>(idx)].first;
+        if (idx == ioIndex_) {
+            R(bx + 4, ly - 1, bw - 8, 11, true);
+            T(bx + 8, ly, label, false);
+        } else {
+            T(bx + 8, ly, label, true);
+        }
+        addHit(bx + 4, ly - 1, bw - 8, 11, H_IOLOAD, idx);
+    }
+    T(bx + 6, by + bh - 14, "L/R SECTION  UP/DN  ENTER  ESC", true);
 }
 
 void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex) {
@@ -736,6 +821,20 @@ void ExpanderEditor::timerCallback() {
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     const int kc = key.getKeyCode();
 
+    // [I/O] device picker modal captures all keys while open.
+    if (ioModal_) {
+        const int n = (ioSection_ == 0) ? static_cast<int>(ioAudio_.size())
+                                        : static_cast<int>(ioMidi_.size());
+        if (kc == juce::KeyPress::escapeKey) { closeIoModal(); return true; }
+        if (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey || kc == juce::KeyPress::tabKey) {
+            ioSection_ = (ioSection_ + 1) % 2; ioIndex_ = 0; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::upKey) { if (n > 0) ioIndex_ = (ioIndex_ + n - 1) % n; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (n > 0) ioIndex_ = (ioIndex_ + 1) % n; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) { applyIoSelection(); return true; }
+        return true;
+    }
+
     // Preset browser modal captures all keys while open.
     if (presetBrowser_) {
         const int pn = static_cast<int>(presetList_.size());
@@ -843,6 +942,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     else if (kc == ']' || kc == '.') { selectedChannel_ = (selectedChannel_ + 1) % n; lastFlwChannel_ = -1; }
     else if (kc == 'm' || kc == 'M') handleHit(H_MODULE, 0);
     else if (kc == 'p' || kc == 'P') handleHit(H_PRS, 0);
+    else if (kc == 'i' || kc == 'I') handleHit(H_IO, 0);
     else if (kc == 'f' || kc == 'F') flw_ = !flw_;
     else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); }
     else if (kc == 'u' || kc == 'U') { usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; }
@@ -876,6 +976,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     text(234, 2, usbSend_ ? "USB+" : "USB-"); addHit(232, 0, 30, 10, H_USB, 0);
     text(266, 2, session_.ccBank == 0 ? "CC16" : "CC70"); addHit(264, 0, 30, 10, H_CCBANK, 0);
     text(208, 2, "PRS"); addHit(206, 0, 24, 10, H_PRS, 0);
+    text(296, 2, "I/O"); addHit(294, 0, 24, 10, H_IO, 0);
 
     // ---- Tabs ----
     const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "TRK FX", "MASTER"};
@@ -1147,11 +1248,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         text(28, 78, "SYNTH: L/R EDGE FLIPS PAGE");
         text(28, 86, "TRACKS: ENTER OPENS SYNTH");
         text(28, 94, "M MODULE  F FLW  C CC:FOCUS");
-        text(28, 102, "U USB+  [/] CHANNEL  ? HELP");
+        text(28, 102, "I I/O  P PRESET  U USB+  ? HELP");
         text(28, 110, "CC70-77 A/TRK/MSTR  CC78-85 B");
     }
 
     if (presetBrowser_) drawPresetBrowser();
+    if (ioModal_) drawIoModal();
 
     present(g);
 }

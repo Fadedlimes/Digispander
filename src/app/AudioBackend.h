@@ -35,7 +35,7 @@ public:
     virtual DeviceProfile detectedProfile() const = 0;
     virtual const std::vector<std::string>& trackPortNames() const = 0;
     // Populate the 1-bit [AUD] selector list (device names); default = none.
-    virtual std::vector<std::string> outputDevices() const { return {}; }
+    virtual std::vector<std::string> outputDevices() { return {}; }
     virtual void setOutputDevice(const std::string&) {}
 };
 

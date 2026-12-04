@@ -8,16 +8,23 @@ namespace expander {
 JuceAudioIO::JuceAudioIO() = default;
 JuceAudioIO::~JuceAudioIO() { stop(); }
 
-std::vector<std::string> JuceAudioIO::outputDevices() const {
+std::vector<std::string> JuceAudioIO::outputDevices() {
     std::vector<std::string> names;
-    auto* dev = deviceManager_.getCurrentAudioDevice();
-    if (dev != nullptr) names.push_back(dev->getName().toStdString());
+    const auto& types = deviceManager_.getAvailableDeviceTypes();
+    for (const auto* type : types) {
+        if (type == nullptr) continue;
+        for (const auto& n : type->getDeviceNames())
+            names.push_back(n.toStdString());
+    }
     return names;
 }
 
 void JuceAudioIO::setOutputDevice(const std::string& name) {
     selectedDevice_ = name;
-    // Re-initialise preferring the requested device on the next start.
+    if (deviceManager_.getCurrentAudioDevice() == nullptr) return;
+    juce::AudioDeviceManager::AudioDeviceSetup setup = deviceManager_.getAudioDeviceSetup();
+    setup.outputDeviceName = juce::String(name);
+    deviceManager_.setAudioDeviceSetup(setup, true);
 }
 
 bool JuceAudioIO::start(AudioEngine& engine, MidiRingBuffer& midi, const AudioConfig& cfg) {
