@@ -1,5 +1,5 @@
 # Digispander
-
+<img width="960" height="720" alt="synth_ab" src="https://github.com/user-attachments/assets/6cf19475-aee3-4a8d-9eb0-039306f2365d" />
 A standalone desktop application (Linux / macOS / Windows) that acts as a
 software expander for the Elektron Digitakt II, Digitakt I, and future
 Digi/Synt boxes.
