@@ -4,6 +4,11 @@ project(Expander VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Disable optional JUCE features that need webkit2gtk / libcurl (not always
+# available on headless Linux / newer Ubuntu). Global so JUCE's own modules
+# pick them up too.
+add_compile_definitions(JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
 endif()
