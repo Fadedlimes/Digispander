@@ -562,6 +562,69 @@ TEST(fm_all_8_algos_distinct) {
             CHECK(diff(a, b) > 1e-3);
 }
 
+TEST(device_profiles_st_dn1_bounds) {
+    CHECK(DeviceProfile::forMode(DeviceMode::ST).trackInputs == 12);
+    CHECK(DeviceProfile::forMode(DeviceMode::ST).activeChannels == 12);
+    CHECK(DeviceProfile::forMode(DeviceMode::DN1).trackInputs == 4);
+    CHECK(DeviceProfile::forMode(DeviceMode::DN1).activeChannels == 4);
+    CHECK(DeviceProfile::forMode(DeviceMode::GEN).activeChannels == 16);
+    // ST mode renders 12 channels; channel 12+ has no module -> silent.
+    AudioEngine e;
+    const int frames = 256;
+    e.prepare(48000.0, frames);
+    e.setProfile(DeviceProfile::forMode(DeviceMode::ST));
+    for (int c = 0; c < 12; ++c) e.setModule(c, createModule("tb303"));
+    e.setMidiRx(0);
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+    MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 11; ev.a = 60; ev.b = 100;
+    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    double sum = 0.0; for (float x : oL) sum += x * x;
+    CHECK(std::sqrt(sum / frames) > 1e-3);  // channel 11 (12th) produces audio
+}
+
+TEST(page_flip_cc_toggles) {
+    AudioEngine e;
+    const int frames = 64;
+    e.prepare(48000.0, frames);
+    e.setModule(0, createModule("tb303"));
+    e.setMidiRx(0);
+    e.setCcFocus(1);
+    e.setActiveTab(0);
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+    const unsigned int pf0 = e.pageFlipSeq();
+    MidiEvent ev{}; ev.type = MidiEvent::CC; ev.channel = 0; ev.a = 69; ev.b = 100;
+    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    CHECK(e.pageFlipSeq() == pf0 + 1);  // CC 69 -> page flip
+}
+
+TEST(midi_learn_binds_arbitrary_cc) {
+    AudioEngine e;
+    const int frames = 64;
+    e.prepare(48000.0, frames);
+    e.setModule(0, createModule("tb303"));
+    e.setMidiRx(0);
+    e.setCcFocus(1);
+    e.setActiveTab(0);
+    e.setSlotCc(0, 0, 42);  // bind CC 42 -> slot 0
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+    MidiEvent ev{}; ev.type = MidiEvent::CC; ev.channel = 0; ev.a = 42; ev.b = 100;
+    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    CHECK_NEAR(e.paramMirror(0, 0), 100.0 / 127.0, 1e-6);  // CC 42 -> slot 0
+    CHECK(e.slotCc(0, 0) == 42);
+}
+
 TEST(granular_int_freeze_and_track) {
     // INT source: MIDI alone produces audio.
     {

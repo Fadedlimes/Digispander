@@ -100,6 +100,11 @@ public:
     int synthCcChannel() const { return synthCcChannel_.load(std::memory_order_relaxed); }
     int synthCcSlot() const { return synthCcSlot_.load(std::memory_order_relaxed); }
     unsigned int synthCcSeq() const { return synthCcSeq_.load(std::memory_order_relaxed); }
+    unsigned int pageFlipSeq() const { return pageFlipSeq_.load(std::memory_order_relaxed); }
+    int lastCcNumber() const { return lastCcNumber_.load(std::memory_order_relaxed); }
+    // Custom CC map (MIDI learn): bind `cc` to `slot` on `channel` (cc<0 = clear).
+    void setSlotCc(int channel, int slot, int cc);
+    int slotCc(int channel, int slot) const;
 
     // trackInputs: 2*kNumTracks pointers (track i: L = [2i], R = [2i+1]).
     void render(float* const* trackInputs, const MidiEvent* midi, int nMidi,
@@ -159,6 +164,9 @@ private:
     std::atomic<int> synthCcChannel_{-1};
     std::atomic<int> synthCcSlot_{-1};
     std::atomic<unsigned int> synthCcSeq_{0};
+    std::atomic<unsigned int> pageFlipSeq_{0};
+    std::atomic<int> lastCcNumber_{-1};
+    std::array<std::array<int, 16>, kNumChannels> ccMap_;  // custom CC per slot (-1 = default)
     bool verbose_ = false;
     std::array<std::array<std::atomic<float>, 16>, kNumChannels> paramMirror_;
     std::array<std::atomic<float>, 8> fxMirror_;

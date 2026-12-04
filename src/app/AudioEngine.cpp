@@ -14,6 +14,7 @@ AudioEngine::AudioEngine() {
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& p : fxMirror_) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& p : masterMirror_) p.store(-1.0f, std::memory_order_relaxed);
+    for (auto& c : ccMap_) c.fill(-1);
 }
 
 AudioEngine::~AudioEngine() = default;
@@ -406,6 +407,16 @@ float AudioEngine::fxMirror(int index) const {
     return fxMirror_[static_cast<size_t>(index)].load(std::memory_order_relaxed);
 }
 
+void AudioEngine::setSlotCc(int channel, int slot, int cc) {
+    if (channel < 0 || channel >= kNumChannels || slot < 0 || slot >= 16) return;
+    ccMap_[static_cast<size_t>(channel)][static_cast<size_t>(slot)] = cc;
+}
+
+int AudioEngine::slotCc(int channel, int slot) const {
+    if (channel < 0 || channel >= kNumChannels || slot < 0 || slot >= 16) return -1;
+    return ccMap_[static_cast<size_t>(channel)][static_cast<size_t>(slot)];
+}
+
 float AudioEngine::masterMirror(int index) const {
     if (index < 0 || index >= 16) return -1.0f;
     return masterMirror_[static_cast<size_t>(index)].load(std::memory_order_relaxed);
@@ -452,18 +463,29 @@ void AudioEngine::applyMasterParam(int slot, double n) {
 }
 
 void AudioEngine::dispatchCc(const MidiEvent& ev) {
-    int bank = ccBank_.load(std::memory_order_relaxed);
-    int slot = ev.a - ccBase(bank);
-    if (slot < 0 || slot >= 16) {
-        // Auto-fallback: a stale session bank must never brick CCs.
-        const int other = bank ^ 1;
-        const int s2 = ev.a - ccBase(other);
-        if (s2 >= 0 && s2 < 16) { bank = other; slot = s2; ccBank_.store(other, std::memory_order_relaxed); }
-        else return;
-    }
-    const double n = static_cast<double>(ev.b) / 127.0;
+    lastCcNumber_.store(ev.a, std::memory_order_relaxed);
+    // Page-Flip CC (default 69): toggle the active channel's SYNTH page A/B.
+    if (ev.a == 69) { pageFlipSeq_.fetch_add(1, std::memory_order_relaxed); return; }
     const int focus = ccFocus_.load(std::memory_order_relaxed);
     const int tab = activeTab_.load(std::memory_order_relaxed);
+    const int c = ev.channel;
+    int bank = ccBank_.load(std::memory_order_relaxed);
+    int slot = -1;
+    // Custom CC map (MIDI learn) takes precedence for the SYNTH tab.
+    if ((tab == 0 || focus == 0) && c >= 0 && c < profile_.activeChannels) {
+        for (int s = 0; s < 16; ++s)
+            if (ccMap_[static_cast<size_t>(c)][static_cast<size_t>(s)] == ev.a) { slot = s; break; }
+    }
+    if (slot < 0) {
+        slot = ev.a - ccBase(bank);
+        if (slot < 0 || slot >= 16) {
+            const int other = bank ^ 1;
+            const int s2 = ev.a - ccBase(other);
+            if (s2 >= 0 && s2 < 16) { bank = other; slot = s2; ccBank_.store(other, std::memory_order_relaxed); }
+            else return;
+        }
+    }
+    const double n = static_cast<double>(ev.b) / 127.0;
 
     // ARP tab (activeTab 1): CC 70-77 (slot 0..7) drive the arpeggiator.
     if (tab == 1) {
@@ -484,7 +506,6 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
 
     if (focus == 0 || tab == 0) {
         // SYNTH: route to the event's channel module (Page A = slot 0..7, Page B = 8..15).
-        const int c = ev.channel;
         if (c < 0 || c >= profile_.activeChannels) return;
         Module* m = channels_[static_cast<size_t>(c)].module();
         if (m == nullptr) return;

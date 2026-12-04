@@ -156,6 +156,14 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
         case H_PAL: session_.palette = (session_.palette + 1) % 5; break;
+        case H_DEVICE: {
+            int m = static_cast<int>(session_.profile.mode);
+            m = (m + 1) % 5;
+            session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m));
+            engine_.setProfile(session_.profile);
+            break;
+        }
+        case H_MAP: if (mapModal_) closeMapModal(); else openMapModal(); break;
         case H_USB: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
         case H_CCBANK: {
             session_.ccBank ^= 1;
@@ -405,6 +413,44 @@ void ExpanderEditor::drawIoModal() {
         addHit(bx + 4, ly - 1, bw - 8, 11, H_IOLOAD, idx);
     }
     T(bx + 6, by + bh - 14, "L/R SECTION  UP/DN  ENTER  ESC", true);
+}
+
+void ExpanderEditor::drawMapModal() {
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int yy = y; yy < y + h; ++yy)
+            for (int xx = x; xx < x + w; ++xx) P(xx, yy, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r)
+                for (int cb = 0; cb < 6; ++cb)
+                    if (g[r] & (1 << (5 - cb))) P(cx + cb, y + r, on);
+            cx += 6;
+        }
+    };
+    const int bx = 60, by = 45, bw = 360, bh = 270;
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);
+    const Module* m = engine_.module(selectedChannel_);
+    T(bx + 9, by + 9, mapLearn_ ? "LEARN: TURN A KNOB" : ("MAP: " + juce::String(m ? m->id() : "?")), true);
+    for (int i = 0; i < 16; ++i) {
+        const int col = i / 8, row = i % 8;
+        const int lx = bx + 9 + col * 174;
+        const int ly = by + 26 + row * 22;
+        int cc = engine_.slotCc(selectedChannel_, i);
+        if (cc < 0) cc = ccForSlot(session_.ccBank, i);
+        const juce::String nm = (m && i < m->numParams()) ? juce::String(m->params()[i].name) : juce::String("----");
+        const juce::String line = "CC" + juce::String(cc) + " " + nm;
+        if (i == mapIndex_) { R(lx - 2, ly - 2, 168, 14, true); T(lx, ly, line, false); }
+        else T(lx, ly, line, true);
+    }
+    T(bx + 9, by + bh - 14, mapLearn_ ? "TURN KNOB TO BIND  ESC" : "UP/DN SLOT  SPACE LEARN  ESC", true);
 }
 
 void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex) {
@@ -837,6 +883,18 @@ void ExpanderEditor::timerCallback() {
     const int nPips = pageCount();
     if (page_ >= nPips) page_ = nPips - 1;
     engine_.setSynthPage(page_);
+    // MIDI learn: bind the next incoming CC to the selected MAP slot.
+    const int seenCc = engine_.lastCcNumber();
+    if (seenCc != lastSeenCc_) {
+        lastSeenCc_ = seenCc;
+        if (mapLearn_ && seenCc >= 0) {
+            engine_.setSlotCc(selectedChannel_, mapIndex_, seenCc);
+            mapLearn_ = false;
+        }
+    }
+    // Page-Flip CC (69) toggles SYNTH page A/B.
+    const unsigned int pf = engine_.pageFlipSeq();
+    if (pf != lastPageFlip_) { lastPageFlip_ = pf; if (tab_ == 1) page_ ^= 1; }
     // Auto-switch SYNTH page (A/B) when a Page A/B CC lands on the shown channel.
     // Never jump out of Page C (ARP).
     const unsigned int seq = engine_.synthCcSeq();
@@ -875,6 +933,17 @@ void ExpanderEditor::timerCallback() {
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     const int kc = key.getKeyCode();
+
+    // [MAP] modal captures keys while open.
+    if (mapModal_) {
+        if (kc == juce::KeyPress::escapeKey) { closeMapModal(); return true; }
+        if (kc == juce::KeyPress::upKey) { mapIndex_ = (mapIndex_ + 15) % 16; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { mapIndex_ = (mapIndex_ + 1) % 16; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey || kc == ' ' || kc == 'l' || kc == 'L') {
+            mapLearn_ = !mapLearn_; repaint(); return true;
+        }
+        return true;
+    }
 
     // [I/O] device picker modal captures all keys while open.
     if (ioModal_) {
@@ -998,6 +1067,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     else if (kc == 'm' || kc == 'M') handleHit(H_MODULE, 0);
     else if (kc == 'p' || kc == 'P') handleHit(H_PRS, 0);
     else if (kc == 'i' || kc == 'I') handleHit(H_IO, 0);
+    else if (kc == 'l' || kc == 'L') handleHit(H_MAP, 0);
     else if (kc == 'o' || kc == 'O') handleHit(H_PAL, 0);
     else if (kc == 'f' || kc == 'F') flw_ = !flw_;
     else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); }
@@ -1017,7 +1087,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     // ---- Top status bar (y 0..18) ----
     hline(0, 18, kVW);
     text(3, 3, prof.label());
-    addHit(0, 0, 60, 16, H_NONE, 0);
+    addHit(0, 0, 60, 16, H_DEVICE, 0);
     text(66, 3, audio_.active() ? "OW OK" : "OW--");
     const unsigned int nn = engine_.noteOnCount();
     const unsigned int cc = engine_.ccCount();
@@ -1044,6 +1114,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     text(324, 24, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(322, 19, 54, 17, H_CCFOCUS, 0);
     text(382, 24, flw_ ? "FLW+" : "FLW-"); addHit(380, 19, 36, 17, H_FLW, 0);
     text(422, 24, "?"); addHit(420, 19, 14, 17, H_HELP, 0);
+    text(440, 24, "MAP"); addHit(438, 19, 30, 17, H_MAP, 0);
     hline(0, 37, kVW);
 
     const int bodyY = 40;
@@ -1291,6 +1362,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             {"[ M ]", "CHANGE MODULE"},
             {"[ F ]", "AUTO-FOLLOW MIDI TRACK"},
             {"[ C ]", "CC FOCUS (SCREEN vs SYNTH)"},
+            {"[ L ]", "CC MAP / MIDI LEARN"},
         };
         int ry = 66;
         for (const auto& r : rows) {
@@ -1302,6 +1374,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
 
     if (presetBrowser_) drawPresetBrowser();
     if (ioModal_) drawIoModal();
+    if (mapModal_) drawMapModal();
 
     present(g);
 }

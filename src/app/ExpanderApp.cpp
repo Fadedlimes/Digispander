@@ -161,6 +161,8 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
             if (p == "--shot-preset") editor_->debugOpenPresetBrowser();
             if (p == "--shot-io") editor_->debugOpenIoModal();
             if (p == "--shot-help") editor_->debugShowHelp();
+            if (p == "--shot-map") editor_->debugOpenMap();
+            if (p.startsWith("--shot-mode=")) editor_->debugSetMode(p.substring(11).getIntValue());
         }
         juce::Image out(juce::Image::RGB, 960, 720, true);
         juce::Graphics g(out);

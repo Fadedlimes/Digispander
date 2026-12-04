@@ -5,16 +5,24 @@ namespace expander {
 DeviceProfile DeviceProfile::forMode(DeviceMode m) {
     DeviceProfile p;
     p.mode = m;
-    if (m == DeviceMode::DT1) {
-        p.trackInputs = 8;
-        p.activeChannels = 8;
-        p.stereoTracks = false;
+    switch (m) {
+        case DeviceMode::ST:  p.trackInputs = 12; p.activeChannels = 12; p.stereoTracks = true;  break;
+        case DeviceMode::DT1: p.trackInputs = 8;  p.activeChannels = 8;  p.stereoTracks = false; break;
+        case DeviceMode::DN1: p.trackInputs = 4;  p.activeChannels = 4;  p.stereoTracks = true;  break;
+        case DeviceMode::GEN: p.trackInputs = 16; p.activeChannels = 16; p.stereoTracks = true;  break;
+        default:              p.trackInputs = 16; p.activeChannels = 16; p.stereoTracks = true;  break;  // DT2
     }
     return p;
 }
 
 const char* DeviceProfile::label() const {
-    return (mode == DeviceMode::DT2) ? "DT2 [16]" : "DT1 [8]";
+    switch (mode) {
+        case DeviceMode::ST:  return "ST [12]";
+        case DeviceMode::DT1: return "DT1 [8]";
+        case DeviceMode::DN1: return "DN1 [4]";
+        case DeviceMode::GEN: return "GEN [16]";
+        default:              return "DT2 [16]";
+    }
 }
 
 void Session::reset() {

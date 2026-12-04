@@ -162,7 +162,9 @@ Session SessionJson::fromVar(const juce::var& v) {
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");
-        s.profile = DeviceProfile::forMode(m == 1 ? DeviceMode::DT1 : DeviceMode::DT2);
+        const DeviceMode dm = (m == 1) ? DeviceMode::DT1 : (m == 2) ? DeviceMode::ST
+                              : (m == 3) ? DeviceMode::DN1 : (m == 4) ? DeviceMode::GEN : DeviceMode::DT2;
+        s.profile = DeviceProfile::forMode(dm);
     }
     return s;
 }

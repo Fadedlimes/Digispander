@@ -36,6 +36,8 @@ public:
     void debugOpenPresetBrowser() { openPresetBrowser(); }
     void debugOpenIoModal() { openIoModal(); }
     void debugShowHelp() { help_ = true; }
+    void debugOpenMap() { openMapModal(); }
+    void debugSetMode(int m) { session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m)); engine_.setProfile(session_.profile); }
 
 private:
     void timerCallback() override;
@@ -81,6 +83,9 @@ private:
     void closeIoModal();
     void refreshIoLists();
     void applyIoSelection();
+    void drawMapModal();
+    void openMapModal() { mapModal_ = true; mapIndex_ = 0; mapLearn_ = false; repaint(); }
+    void closeMapModal() { mapModal_ = false; mapLearn_ = false; repaint(); }
     void refreshPresetList();
     void loadPresetAt(int index);
     void savePresetNamed();
@@ -141,6 +146,13 @@ private:
     std::vector<std::pair<juce::String, juce::String>> ioMidi_;  // {name, identifier}
     int ioIndex_ = 0;
 
+    // [MAP] custom CC map / MIDI learn modal.
+    bool mapModal_ = false;
+    int mapIndex_ = 0;
+    bool mapLearn_ = false;
+    int lastSeenCc_ = -1;
+    unsigned int lastPageFlip_ = 0;
+
     unsigned int lastNoteOn_ = 0;
     unsigned int lastCc_ = 0;
     float noteFlash_ = 0.0f;
@@ -148,7 +160,7 @@ private:
     enum HitAction {
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
-        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL
+        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_DEVICE, H_MAP
     };
 };
 
