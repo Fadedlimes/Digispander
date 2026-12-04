@@ -1,0 +1,193 @@
+cmake_minimum_required(VERSION 3.22)
+project(Expander VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
+endif()
+
+# ---- Vendored pure-C++ DSP (self-contained; override to use local checkouts) ----
+set(EXPANDER_SIMPLE303_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Simple303_DSPCode"
+    CACHE PATH "Open303/rosic DSP (vendored)")
+set(EXPANDER_SIMPLE606_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Simple606_Source"
+    CACHE PATH "Simple606 drum voices (vendored)")
+set(EXPANDER_SIMPLEX0X_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SimpleX0X_DSP"
+    CACHE PATH "SimpleX0X 808/909 engines (vendored)")
+
+# ---- JUCE (reuse a local checkout if present, else fetch) -------------------
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Simple303/_deps/juce-src/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_JUCE "${CMAKE_CURRENT_SOURCE_DIR}/../Simple303/_deps/juce-src"
+        CACHE PATH "Local JUCE source" FORCE)
+endif()
+
+include(FetchContent)
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG        master
+)
+FetchContent_MakeAvailable(JUCE)
+
+# ---- Pure C++ core (no JUCE, no libjack) -----------------------------------
+file(GLOB ROSIC_SOURCES "${EXPANDER_SIMPLE303_DIR}/*.cpp")
+
+add_library(expander_core STATIC
+    src/core/Arpeggiator.cpp
+    src/core/Channel.cpp
+    src/core/ModuleRegistry.cpp
+    src/core/ModulePlugin.cpp
+    src/core/ParameterMap.cpp
+    src/core/Session.cpp
+    src/fx/Compressor.cpp
+    src/fx/Delay.cpp
+    src/fx/Drive.cpp
+    src/fx/Eq.cpp
+    src/fx/Reverb.cpp
+    src/modules/RegisterModules.cpp
+    src/modules/tb303/Tb303Module.cpp
+    src/modules/vapoly/VaPolyModule.cpp
+    src/modules/fm/FmModule.cpp
+    src/modules/pd/PdModule.cpp
+    src/modules/granular/GranularModule.cpp
+    src/modules/drum1/Drum1Module.cpp
+    src/modules/superwave/SuperWaveModule.cpp
+    src/app/AudioEngine.cpp
+    ${ROSIC_SOURCES}
+)
+
+target_include_directories(expander_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${EXPANDER_SIMPLE303_DIR}
+)
+target_include_directories(expander_core PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/drum1/shim
+    ${EXPANDER_SIMPLE606_DIR}
+    ${EXPANDER_SIMPLEX0X_DIR}
+)
+
+target_compile_definitions(expander_core PUBLIC _USE_MATH_DEFINES NOMINMAX)
+
+if(UNIX AND NOT APPLE)
+    target_link_libraries(expander_core PUBLIC dl)
+endif()
+
+# ---- Standalone JUCE app ---------------------------------------------------
+juce_add_gui_app(Expander
+    PRODUCT_NAME "Digispander"
+    COMPANY_NAME "Atlin"
+    VERSION ${PROJECT_VERSION}
+)
+
+target_sources(Expander PRIVATE
+    src/app/main.cpp
+    src/app/ExpanderApp.cpp
+    src/app/JuceAudioIO.cpp
+    src/app/MidiInputRouter.cpp
+    src/app/SessionJson.cpp
+    src/app/PresetStore.cpp
+    src/ui/ExpanderEditor.cpp
+)
+if(UNIX AND NOT APPLE)
+    target_sources(Expander PRIVATE src/app/JackAudioIO.cpp)
+endif()
+
+target_include_directories(Expander PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+)
+
+target_link_libraries(Expander PRIVATE
+    expander_core
+    juce::juce_gui_basics
+    juce::juce_gui_extra
+    juce::juce_audio_devices
+    juce::juce_data_structures
+)
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(JACK REQUIRED IMPORTED_TARGET jack)
+    target_link_libraries(Expander PRIVATE PkgConfig::JACK)
+endif()
+
+target_compile_definitions(Expander PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    _USE_MATH_DEFINES
+    NOMINMAX
+)
+
+# ---- Probe CLI (Linux/JACK only) -------------------------------------------
+if(UNIX AND NOT APPLE)
+juce_add_console_app(expander_probe
+    PRODUCT_NAME "expander-probe"
+    VERSION ${PROJECT_VERSION}
+)
+
+target_sources(expander_probe PRIVATE
+    src/app/probe_main.cpp
+    src/app/JackAudioIO.cpp
+    src/app/MidiInputRouter.cpp
+)
+
+target_include_directories(expander_probe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+)
+
+target_link_libraries(expander_probe PRIVATE
+    expander_core
+    juce::juce_audio_devices
+    PkgConfig::JACK
+)
+endif()
+
+# ---- Tests -----------------------------------------------------------------
+enable_testing()
+
+add_executable(expander_tests
+    tests/test_main.cpp
+    tests/test_cc_map.cpp
+    tests/test_dsp.cpp
+    tests/test_loopback.cpp
+    tests/test_arp.cpp
+)
+
+target_include_directories(expander_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/drum1/shim
+    ${EXPANDER_SIMPLE606_DIR}
+    ${EXPANDER_SIMPLEX0X_DIR}
+    ${EXPANDER_SIMPLE303_DIR}
+)
+
+target_link_libraries(expander_tests PRIVATE expander_core)
+
+add_test(NAME expander_tests COMMAND expander_tests)
+
+# ---- JUCE -> Engine integration test ---------------------------------------
+juce_add_console_app(expander_juce_test
+    PRODUCT_NAME "expander-juce-test"
+    VERSION ${PROJECT_VERSION}
+)
+
+target_sources(expander_juce_test PRIVATE
+    tests/juce_engine_test.cpp
+    src/app/MidiInputRouter.cpp
+    src/app/PresetStore.cpp
+)
+
+target_include_directories(expander_juce_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+)
+
+target_link_libraries(expander_juce_test PRIVATE
+    expander_core
+    juce::juce_audio_basics
+    juce::juce_audio_devices
+)
+
+add_test(NAME expander_juce_test COMMAND expander_juce_test)

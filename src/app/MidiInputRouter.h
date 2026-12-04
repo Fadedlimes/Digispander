@@ -1,0 +1,45 @@
+#pragma once
+
+#include <juce_audio_devices/juce_audio_devices.h>
+
+#include <atomic>
+#include <memory>
+
+#include "MidiRingBuffer.h"
+
+namespace expander {
+
+class MidiInputRouter : private juce::MidiInputCallback {
+public:
+    MidiInputRouter();
+    ~MidiInputRouter() override;
+
+    static juce::Array<juce::MidiDeviceInfo> availableDevices();
+
+    // Verbose per-message logging (NoteOn/NoteOff/CC) to stderr.
+    static void setVerbose(bool v);
+    static bool verbose();
+
+    bool start(MidiRingBuffer& ring, const juce::String& identifier);
+    void stop();
+    bool active() const { return input_ != nullptr; }
+    const juce::String& openedIdentifier() const { return openedId_; }
+
+    // Test hook: dispatch a message through the same path the ALSA callback uses.
+    void dispatch(const juce::MidiMessage& m) { handleIncomingMidiMessage(nullptr, m); }
+    // Test hook: bind a ring without opening a real device.
+    void bindRing(MidiRingBuffer& ring) { ring_ = &ring; }
+
+private:
+    void handleIncomingMidiMessage(juce::MidiInput* source,
+                                   const juce::MidiMessage& message) override;
+
+    MidiRingBuffer* ring_ = nullptr;
+    std::unique_ptr<juce::MidiInput> input_;
+    juce::String openedId_;
+    static std::atomic<bool> verbose_;
+    int64_t lastClockMs_ = 0;
+    double clockIntervalMs_ = 0.0;
+};
+
+}  // namespace expander

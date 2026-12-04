@@ -1,0 +1,114 @@
+#include "PresetStore.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include <juce_core/juce_core.h>
+#include <juce_data_structures/juce_data_structures.h>
+
+#include "ModuleRegistry.h"
+#include "ParameterMap.h"
+
+namespace expander {
+
+namespace {
+std::string homeConfig() {
+    const juce::File f = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                             .getChildFile("expander");
+    return f.getFullPathName().toStdString();
+}
+juce::File dirFor(const std::string& moduleId) {
+    return juce::File(juce::String(homeConfig()) + "/presets/" + juce::String(moduleId));
+}
+}  // namespace
+
+std::string PresetStore::rootDir() { return homeConfig() + "/presets"; }
+
+std::string PresetStore::moduleDir(const std::string& moduleId) {
+    return dirFor(moduleId).getFullPathName().toStdString();
+}
+
+std::vector<std::string> PresetStore::list(const std::string& moduleId) {
+    std::vector<std::string> names;
+    juce::File dir = dirFor(moduleId);
+    if (!dir.isDirectory()) return names;
+    for (const auto& f : dir.findChildFiles(juce::File::findFiles, false, "*.json")) {
+        names.push_back(f.getFileNameWithoutExtension().toStdString());
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool PresetStore::save(const PresetData& p) {
+    if (p.moduleId.empty() || p.name.empty()) return false;
+    juce::File dir = dirFor(p.moduleId);
+    dir.createDirectory();
+    auto obj = juce::var(new juce::DynamicObject());
+    obj.getDynamicObject()->setProperty("moduleId", juce::String(p.moduleId));
+    obj.getDynamicObject()->setProperty("name", juce::String(p.name));
+    juce::Array<juce::var> pa;
+    for (double v : p.params) pa.add(v);
+    obj.getDynamicObject()->setProperty("params", juce::var(pa));
+    if (p.hasArp) {
+        juce::Array<juce::var> aa;
+        for (double v : p.arp) aa.add(v);
+        obj.getDynamicObject()->setProperty("arp", juce::var(aa));
+    }
+    juce::FileOutputStream out(dir.getChildFile(juce::String(p.name) + ".json"));
+    if (out.openedOk() == false) return false;
+    const juce::String js = juce::JSON::toString(obj);
+    out.write(js.toRawUTF8(), static_cast<size_t>(js.getNumBytesAsUTF8()));
+    return true;
+}
+
+bool PresetStore::load(const std::string& moduleId, const std::string& name, PresetData& out) {
+    juce::File f = dirFor(moduleId).getChildFile(juce::String(name) + ".json");
+    if (!f.existsAsFile()) return false;
+    const juce::var v = juce::JSON::parse(f.loadFileAsString());
+    if (!v.isObject()) return false;
+    out = PresetData{};
+    out.moduleId = v.getProperty("moduleId", juce::String(moduleId)).toString().toStdString();
+    out.name = v.getProperty("name", juce::String(name)).toString().toStdString();
+    const juce::var pv = v.getProperty("params", juce::var());
+    const auto* pa = pv.getArray();
+    if (pa) for (int i = 0; i < 16 && i < pa->size(); ++i) out.params[static_cast<size_t>(i)] = (*pa)[i];
+    const juce::var av = v.getProperty("arp", juce::var());
+    const auto* aa = av.getArray();
+    if (aa) {
+        out.hasArp = true;
+        for (int i = 0; i < 8 && i < aa->size(); ++i) out.arp[static_cast<size_t>(i)] = (*aa)[i];
+    }
+    return true;
+}
+
+bool PresetStore::remove(const std::string& moduleId, const std::string& name) {
+    juce::File f = dirFor(moduleId).getChildFile(juce::String(name) + ".json");
+    if (!f.existsAsFile()) return false;
+    return f.deleteFile();
+}
+
+bool PresetStore::seedFactory(const std::string& moduleId) {
+    if (!list(moduleId).empty()) return false;
+    auto mod = createModule(moduleId);
+    if (!mod) return false;
+    PresetData base;
+    base.moduleId = moduleId;
+    base.hasArp = mod->supportsArp();
+    for (int i = 0; i < 16; ++i) {
+        const ParamSpec& ps = mod->params()[i];
+        base.params[static_cast<size_t>(i)] = valueToNorm(ps, ps.def);
+    }
+    for (int i = 0; i < 8; ++i) base.arp[static_cast<size_t>(i)] = (i == 7) ? 0.4 : 0.0;
+    base.name = "INIT";
+    save(base);
+    // Two gentle variations so the browser has content on first launch.
+    PresetData a = base; a.name = "WARM";
+    for (int i = 0; i < 16; ++i) a.params[static_cast<size_t>(i)] = std::clamp(a.params[static_cast<size_t>(i)] * 0.8, 0.0, 1.0);
+    save(a);
+    PresetData b = base; b.name = "BRIGHT";
+    for (int i = 0; i < 16; ++i) b.params[static_cast<size_t>(i)] = std::clamp(0.5 + (b.params[static_cast<size_t>(i)] - 0.5) * 0.6 + 0.15, 0.0, 1.0);
+    save(b);
+    return true;
+}
+
+}  // namespace expander

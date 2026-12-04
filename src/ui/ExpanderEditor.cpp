@@ -1,0 +1,1229 @@
+#include "ExpanderEditor.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "ModuleRegistry.h"
+#include "MidiClock.h"
+#include "ParameterMap.h"
+#include "PresetStore.h"
+#include "granular/GranularModule.h"
+
+namespace expander {
+
+namespace {
+struct Glyph { char c; unsigned char rows[5]; };
+const Glyph kFont[] = {
+    {'A', {0b010,0b101,0b111,0b101,0b101}}, {'B',{0b110,0b101,0b110,0b101,0b110}},
+    {'C', {0b011,0b100,0b100,0b100,0b011}}, {'D',{0b110,0b101,0b101,0b101,0b110}},
+    {'E', {0b111,0b100,0b110,0b100,0b111}}, {'F',{0b111,0b100,0b110,0b100,0b100}},
+    {'G', {0b011,0b100,0b101,0b101,0b011}}, {'H',{0b101,0b101,0b111,0b101,0b101}},
+    {'I', {0b111,0b010,0b010,0b010,0b111}}, {'J',{0b001,0b001,0b001,0b101,0b010}},
+    {'K', {0b101,0b101,0b110,0b101,0b101}}, {'L',{0b100,0b100,0b100,0b100,0b111}},
+    {'M', {0b101,0b111,0b111,0b101,0b101}}, {'N',{0b101,0b111,0b111,0b111,0b101}},
+    {'O', {0b010,0b101,0b101,0b101,0b010}}, {'P',{0b110,0b101,0b110,0b100,0b100}},
+    {'Q', {0b010,0b101,0b101,0b111,0b011}}, {'R',{0b110,0b101,0b110,0b101,0b101}},
+    {'S', {0b011,0b100,0b010,0b001,0b110}}, {'T',{0b111,0b010,0b010,0b010,0b010}},
+    {'U', {0b101,0b101,0b101,0b101,0b111}}, {'V',{0b101,0b101,0b101,0b101,0b010}},
+    {'W', {0b101,0b101,0b111,0b111,0b101}}, {'X',{0b101,0b101,0b010,0b101,0b101}},
+    {'Y', {0b101,0b101,0b010,0b010,0b010}}, {'Z',{0b111,0b001,0b010,0b100,0b111}},
+    {'0', {0b111,0b101,0b101,0b101,0b111}}, {'1',{0b010,0b110,0b010,0b010,0b111}},
+    {'2', {0b111,0b001,0b111,0b100,0b111}}, {'3',{0b111,0b001,0b111,0b001,0b111}},
+    {'4', {0b101,0b101,0b111,0b001,0b001}}, {'5',{0b111,0b100,0b111,0b001,0b111}},
+    {'6', {0b111,0b100,0b111,0b101,0b111}}, {'7',{0b111,0b001,0b001,0b001,0b001}},
+    {'8', {0b111,0b101,0b111,0b101,0b111}}, {'9',{0b111,0b101,0b111,0b001,0b111}},
+    {' ', {0,0,0,0,0}}, {'-',{0,0,0b111,0,0}}, {'/',{0b001,0b001,0b010,0b100,0b100}},
+    {':', {0,0b010,0,0b010,0}}, {'.', {0,0,0,0,0b010}}, {'[',{0b110,0b100,0b100,0b100,0b110}},
+    {']', {0b011,0b001,0b001,0b001,0b011}}, {'#',{0b101,0b111,0b101,0b111,0b101}},
+    {'?', {0b110,0b001,0b010,0,0b010}}, {'!', {0b010,0b010,0b010,0,0b010}},
+    {'>', {0b100,0b010,0b001,0b010,0b100}}, {'<',{0b001,0b010,0b100,0b010,0b001}},
+    {'=', {0,0b111,0,0b111,0}}, {'+', {0,0b010,0b111,0b010,0}}, {'*',{0b101,0b010,0b111,0b010,0b101}},
+    {',', {0,0,0,0b010,0b100}}, {'(',{0b001,0b010,0b010,0b010,0b001}}, {')',{0b100,0b010,0b010,0b010,0b100}},
+};
+const Glyph* findGlyph(char c) {
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    for (const auto& g : kFont) if (g.c == c) return &g;
+    return &kFont[0];
+}
+}  // namespace
+
+ExpanderEditor::ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBuffer& midi,
+                               AudioBackend& audio, MidiInputRouter& midiIn)
+    : engine_(engine), session_(session), midi_(midi), audio_(audio), midiIn_(midiIn) {
+    fb_.assign(static_cast<size_t>(kVW) * kVH, false);
+    img_ = juce::Image(juce::Image::RGB, kVW, kVH, true);
+    setMouseCursor(juce::MouseCursor::NormalCursor);
+    setWantsKeyboardFocus(true);
+    startTimerHz(30);
+    setSize(kVW * 3, kVH * 3);
+    engine_.setCcFocus(ccFocusScreen_ ? 1 : 0);
+    engine_.setActiveTab(tab_);
+    engine_.setFocusTrack(selectedTrack_);
+}
+
+ExpanderEditor::~ExpanderEditor() { stopTimer(); }
+
+void ExpanderEditor::clear() { std::fill(fb_.begin(), fb_.end(), false); }
+
+void ExpanderEditor::px(int x, int y) {
+    if (x < 0 || y < 0 || x >= kVW || y >= kVH) return;
+    fb_[static_cast<size_t>(y) * kVW + x] = true;
+}
+void ExpanderEditor::rect(int x, int y, int w, int h) {
+    hline(x, y, w); hline(x, y + h - 1, w); vline(x, y, h); vline(x + w - 1, y, h);
+}
+void ExpanderEditor::hline(int x, int y, int w) { for (int i = 0; i < w; ++i) px(x + i, y); }
+void ExpanderEditor::vline(int x, int y, int h) { for (int i = 0; i < h; ++i) px(x, y + i); }
+
+void ExpanderEditor::bar(int x, int y, int w, int h, float value01) {
+    value01 = std::clamp(value01, 0.0f, 1.0f);
+    rect(x, y, w, h);
+    const int fill = static_cast<int>(value01 * (w - 2));
+    for (int i = 0; i < fill; ++i) { hline(x + 1 + i, y + 1, 1); vline(x + 1 + i, y + 1, h - 2); }
+}
+
+void ExpanderEditor::text(int x, int y, const juce::String& s, int scale) {
+    int cx = x;
+    for (int i = 0; i < s.length(); ++i) {
+        const Glyph* g = findGlyph(s[i]);
+        for (int r = 0; r < 5; ++r)
+            for (int cbit = 0; cbit < 3; ++cbit)
+                if (g->rows[r] & (1 << (2 - cbit)))
+                    for (int sy = 0; sy < scale; ++sy)
+                        for (int sx = 0; sx < scale; ++sx)
+                            px(cx + cbit * scale + sx, y + r * scale + sy);
+        cx += 4 * scale;
+    }
+}
+
+int ExpanderEditor::vx(int windowX) const {
+    if (destW_ <= 0) return 0;
+    return (windowX - ox_) * kVW / destW_;
+}
+int ExpanderEditor::vy(int windowY) const {
+    if (destH_ <= 0) return 0;
+    return (windowY - oy_) * kVH / destH_;
+}
+
+void ExpanderEditor::addHit(int x, int y, int w, int h, int action, int arg) {
+    hits_.push_back({x, y, w, h, action, arg});
+}
+
+void ExpanderEditor::handleHit(int action, int arg) {
+    switch (action) {
+        case H_CH: selectedChannel_ = arg; lastFlwChannel_ = -1; break;
+        case H_RX: midiRx_ = (midiRx_ + 1) % 17; engine_.setMidiRx(midiRx_); break;  // 0..16
+        case H_TAB: tab_ = arg; engine_.setActiveTab(tab_ <= 1 ? 0 : (tab_ == 2 ? 1 : (tab_ == 3 ? 2 : 3))); break;
+        case H_TRACK: selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); break;
+        case H_TRACKSELECT: selectedChannel_ = arg; tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
+        case H_MODULE: {
+            auto ids = moduleIds();
+            if (ids.empty()) break;
+            const Module* m = engine_.module(selectedChannel_);
+            int cur = 0;
+            for (size_t i = 0; i < ids.size(); ++i)
+                if (m && ids[i] == m->id()) { cur = static_cast<int>(i); break; }
+            const int next = (cur + 1) % static_cast<int>(ids.size());
+            auto mod = createModule(ids[static_cast<size_t>(next)]);
+            if (mod) {
+                engine_.setModule(selectedChannel_, std::move(mod));
+                session_.channelModule[static_cast<size_t>(selectedChannel_)] = ids[static_cast<size_t>(next)];
+            }
+            break;
+        }
+        case H_PAGE: cyclePage(1); break;
+        case H_MASTERPAGE: masterPage_ ^= 1; break;
+        case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
+        case H_PRSLOAD: loadPresetAt(arg); break;
+        case H_PRSSAVE: presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); break;
+        case H_PRSDEL: deletePresetAt(presetIndex_); break;
+        case H_USB: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
+        case H_CCBANK: {
+            session_.ccBank ^= 1;
+            engine_.setCcBank(session_.ccBank);
+            break;
+        }
+        case H_CCFOCUS: ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); break;
+        case H_FLW: flw_ = !flw_; break;
+        case H_HELP: help_ = !help_; break;
+        default: break;
+    }
+    repaint();
+}
+
+void ExpanderEditor::debugConfigure(int tab, int page, int masterPage, int channel, const juce::String& moduleId) {
+    if (channel >= 0 && channel < session_.profile.activeChannels) selectedChannel_ = channel;
+    if (!moduleId.isEmpty()) {
+        auto mod = createModule(moduleId.toStdString());
+        if (mod != nullptr) {
+            engine_.setModule(selectedChannel_, std::move(mod));
+            session_.channelModule[static_cast<size_t>(selectedChannel_)] = moduleId.toStdString();
+        }
+    }
+    tab_ = std::clamp(tab, 0, 3);
+    page_ = std::clamp(page, 0, pageCount() - 1);
+    masterPage_ = std::clamp(masterPage, 0, 1);
+    if (masterPage_ == 1) engine_.setMasterScSource(1);  // demo: SCS = TRK1
+    engine_.setActiveTab(tab_ <= 1 ? 0 : (tab_ == 2 ? 1 : 2));
+    engine_.setSynthPage(page_);
+    engine_.setFocusTrack(selectedTrack_);
+    repaint();
+}
+
+int ExpanderEditor::pageCount() const {
+    return 2;  // SYNTH is strictly A/B; ARP is its own tab
+}
+
+void ExpanderEditor::cyclePage(int dir) {
+    page_ = (page_ + dir + 2) % 2;
+    engine_.setSynthPage(page_);
+}
+
+void ExpanderEditor::refreshPresetList() {
+    presetList_.clear();
+    Module* m = engine_.module(selectedChannel_);
+    if (m) presetList_ = PresetStore::list(m->id());
+    const int n = static_cast<int>(presetList_.size());
+    presetIndex_ = std::clamp(presetIndex_, 0, std::max(0, n - 1));
+}
+
+void ExpanderEditor::openPresetBrowser() {
+    Module* m = engine_.module(selectedChannel_);
+    if (!m) return;
+    PresetStore::seedFactory(m->id());
+    presetBrowser_ = true;
+    presetMode_ = 0;
+    presetIndex_ = 0;
+    refreshPresetList();
+    repaint();
+}
+
+void ExpanderEditor::closePresetBrowser() {
+    presetBrowser_ = false;
+    presetMode_ = 0;
+    repaint();
+}
+
+void ExpanderEditor::loadPresetAt(int index) {
+    Module* m = engine_.module(selectedChannel_);
+    if (!m || index < 0 || index >= static_cast<int>(presetList_.size())) return;
+    PresetData pd;
+    if (!PresetStore::load(m->id(), presetList_[static_cast<size_t>(index)], pd)) return;
+    for (int i = 0; i < 16; ++i) {
+        engine_.setChannelParam(selectedChannel_, i, pd.params[static_cast<size_t>(i)]);
+        engine_.setParamMirror(selectedChannel_, i, pd.params[static_cast<size_t>(i)]);
+        session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)] = pd.params[static_cast<size_t>(i)];
+    }
+    if (pd.hasArp && m->supportsArp())
+        for (int i = 0; i < 8; ++i) engine_.setChannelArpParam(selectedChannel_, i, pd.arp[static_cast<size_t>(i)]);
+    closePresetBrowser();
+}
+
+void ExpanderEditor::savePresetNamed() {
+    Module* m = engine_.module(selectedChannel_);
+    if (!m) return;
+    PresetData pd;
+    pd.moduleId = m->id();
+    pd.name = presetName_.isEmpty() ? "PATCH-01" : presetName_.toStdString();
+    pd.hasArp = m->supportsArp();
+    for (int i = 0; i < 16; ++i) {
+        float v = engine_.paramMirror(selectedChannel_, i);
+        if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)]);
+        pd.params[static_cast<size_t>(i)] = v;
+    }
+    if (pd.hasArp)
+        for (int i = 0; i < 8; ++i) {
+            float v = engine_.paramMirror(selectedChannel_, i);
+            if (v < 0.0f) v = 0.0f;
+            pd.arp[static_cast<size_t>(i)] = v;
+        }
+    PresetStore::save(pd);
+    presetMode_ = 0;
+    refreshPresetList();
+    repaint();
+}
+
+void ExpanderEditor::deletePresetAt(int index) {
+    Module* m = engine_.module(selectedChannel_);
+    if (!m || index < 0 || index >= static_cast<int>(presetList_.size())) return;
+    PresetStore::remove(m->id(), presetList_[static_cast<size_t>(index)]);
+    refreshPresetList();
+    repaint();
+}
+
+void ExpanderEditor::drawPresetBrowser() {
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int yy = y; yy < y + h; ++yy)
+            for (int xx = x; xx < x + w; ++xx) P(xx, yy, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const Glyph* g = findGlyph(s[i]);
+            for (int r = 0; r < 5; ++r)
+                for (int cbit = 0; cbit < 3; ++cbit)
+                    if (g->rows[r] & (1 << (2 - cbit))) P(cx + cbit, y + r, on);
+            cx += 4;
+        }
+    };
+    const int bx = 26, by = 22, bw = 268, bh = 196;
+    R(bx, by, bw, bh, true);      // solid border block
+    R(bx + 1, by + 1, bw - 2, bh - 2, false);  // hollow inside
+    Module* m = engine_.module(selectedChannel_);
+    T(bx + 6, by + 6, presetMode_ == 1 ? "SAVE PRESET" : ("PRESETS: " + juce::String(m ? m->id() : "?")), true);
+    if (presetMode_ == 1) {
+        T(bx + 6, by + 22, "NAME:", true);
+        T(bx + 34, by + 22, presetName_.isEmpty() ? "_" : presetName_, true);
+        T(bx + 6, by + 40, "ENTER=SAVE  ESC=CANCEL", true);
+    } else {
+        const int n = static_cast<int>(presetList_.size());
+        if (n == 0) {
+            T(bx + 6, by + 22, "(no presets)", true);
+        } else {
+            const int maxShow = 9;
+            const int start = std::clamp(presetIndex_ - maxShow / 2, 0, std::max(0, n - maxShow));
+            for (int r = 0; r < maxShow && start + r < n; ++r) {
+                const int idx = start + r;
+                const int ly = by + 20 + r * 12;
+                if (idx == presetIndex_) {
+                    R(bx + 4, ly - 1, bw - 8, 11, true);          // inverted highlight bar
+                    T(bx + 8, ly, presetList_[static_cast<size_t>(idx)], false);
+                    addHit(bx + 4, ly - 1, bw - 8, 11, H_PRSLOAD, idx);
+                } else {
+                    T(bx + 8, ly, presetList_[static_cast<size_t>(idx)], true);
+                    addHit(bx + 4, ly - 1, bw - 8, 11, H_PRSLOAD, idx);
+                }
+            }
+        }
+        T(bx + 6, by + bh - 14, "UP/DN ENTER=LOAD S=SAVE DEL ESC", true);
+        T(bx + bw - 92, by + 6, "[SAVE]", true); addHit(bx + bw - 92, by + 4, 40, 9, H_PRSSAVE, 0);
+        T(bx + bw - 46, by + 6, "[DEL]", true);  addHit(bx + bw - 46, by + 4, 30, 9, H_PRSDEL, 0);
+    }
+}
+
+void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    const int cx = x + w / 2;
+    const int cy = y + h / 2;
+    switch (hint) {
+        case WidgetHint::Choice: {
+            // boxed discrete label: 4 cells with the active one inverted
+            rect(x, y, w, h);
+            const int cells = 4;
+            const int cw = (w - 2) / cells;
+            const int sel = std::min(cells - 1, static_cast<int>(v * cells));
+            for (int i = 0; i < cells; ++i) {
+                const int cxi = x + 1 + i * cw;
+                vline(cxi, y + 1, h - 2);
+                if (i == sel) rect(cxi + 1, y + 2, cw - 2, h - 4);
+            }
+            for (int i = 0; i < cells; ++i) {
+                const int px0 = x + 2 + i * (cw - 1);
+                if (i == sel) rect(px0, y + h - 3, 2, 1); else px(px0, y + h - 3);
+            }
+            break;
+        }
+        case WidgetHint::Dial: {
+            // crisp 1-bit rotary dial: pixel circle + rotating needle + min/mid/max ticks
+            const int r = std::min(w, h) / 2 - 2;
+            int dx = r, dy = 0, err = 1 - r;
+            while (dx >= dy) {
+                px(cx + dx, cy + dy); px(cx + dy, cy + dx);
+                px(cx - dy, cy + dx); px(cx - dx, cy + dy);
+                px(cx - dx, cy - dy); px(cx - dy, cy - dx);
+                px(cx + dy, cy - dx); px(cx + dx, cy - dy);
+                ++dy;
+                if (err < 0) err += 2 * dy + 1;
+                else { --dx; err += 2 * (dy - dx) + 1; }
+            }
+            // ticks at min (7:30), mid (12:00), max (4:30)
+            const double tickAngles[3] = {-225.0, -90.0, 45.0};
+            for (double deg : tickAngles) {
+                const double a = deg * M_PI / 180.0;
+                px(cx + static_cast<int>((r + 1) * std::cos(a)), cy + static_cast<int>((r + 1) * std::sin(a)));
+            }
+            // needle sweeps 270 deg clockwise from 7:30 (min) through 12:00 (mid) to 4:30 (max)
+            const double ang = (-225.0 + v * 270.0) * M_PI / 180.0;
+            const int nx = cx + static_cast<int>((r - 2) * std::cos(ang));
+            const int ny = cy + static_cast<int>((r - 2) * std::sin(ang));
+            int steps = std::max(1, r - 2);
+            for (int i = 0; i <= steps; ++i) {
+                px(cx + (nx - cx) * i / steps, cy + (ny - cy) * i / steps);
+            }
+            px(cx, cy);
+            break;
+        }
+        case WidgetHint::Waveform: {
+            // Crisp 2-cycle preview with vertical edges on discontinuities,
+            // 4-way SINE <-> TRI <-> SAW <-> SQR blend (matches the vapoly DSP).
+            rect(x, y, w, h);
+            const int n = w - 2;
+            const int amp = h / 2 - 3;
+            auto shapeAt = [&](double t) -> double {
+                const double sine = std::sin(6.283185307179586 * t);
+                const double tri  = (t < 0.5) ? (4.0 * t - 1.0) : (3.0 - 4.0 * t);
+                const double saw  = 2.0 * t - 1.0;
+                const double sqr  = (t < 0.5) ? 1.0 : -1.0;
+                if (v < 1.0 / 3.0) return sine * (1.0 - v * 3.0) + tri * (v * 3.0);
+                if (v < 2.0 / 3.0) { const double f = (v - 1.0 / 3.0) * 3.0; return tri * (1.0 - f) + saw * f; }
+                const double f = (v - 2.0 / 3.0) * 3.0;
+                return saw * (1.0 - f) + sqr * f;
+            };
+            int prevY = cy - static_cast<int>(shapeAt(0.0) * amp);
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(i) / n * 2.0;  // 2 cycles
+                const int xx = x + 1 + i;
+                const int py = cy - static_cast<int>(shapeAt(t - std::floor(t)) * amp);
+                px(xx, py);
+                if (std::abs(py - prevY) > 2) vline(xx, std::min(py, prevY), std::abs(py - prevY));
+                prevY = py;
+            }
+            break;
+        }
+        case WidgetHint::Waveform2: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            const int amp = h / 2 - 3;  // 2px padding so square waves don't hug border
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(i) / n;
+                const double saw = 2.0 * t - 1.0;
+                const double sqr = (t < 0.5) ? 1.0 : -1.0;
+                const double tri = (t < 0.5) ? (4.0 * t - 1.0) : (3.0 - 4.0 * t);
+                double s;
+                // smooth saw<->square crossfade
+                s = saw * (1.0 - v) + sqr * v;
+                (void)tri;
+                const int py = cy - static_cast<int>(s * amp);
+                px(x + 1 + i, py);
+            }
+            break;
+        }
+        case WidgetHint::Filter: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            const double cutoff = 0.1 + v * 0.8;
+            const double reso = 0.5 + (1.0 - v) * 4.0;  // reuse value as reso bump
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(i) / n;
+                double resp;
+                if (t < cutoff) resp = 1.0;
+                else resp = std::exp(-(t - cutoff) * 8.0);
+                // resonant bump just below cutoff
+                const double d = (t - cutoff) / 0.08;
+                resp += 0.5 * std::exp(-d * d) * (reso - 0.5) * 0.5;
+                resp = std::clamp(resp, 0.0, 1.0);
+                const int py = y + h - 2 - static_cast<int>(resp * (h - 3));
+                px(x + 1 + i, py);
+            }
+            break;
+        }
+        case WidgetHint::AlgoDiagram: {
+            rect(x, y, w, h);
+            const int idx = choiceIndex(8, v);
+            const bool four = idx >= 4;
+            const int algo = idx % 4;
+            const int cols = four ? 4 : 3;
+            const int boxW = 11, boxH = 10, gap = 5;
+            auto box = [&](int col, int row, int num, bool carrier) {
+                const int bx = x + 3 + col * (boxW + gap);
+                const int by = y + 3 + row * (boxH + gap);
+                rect(bx, by, boxW, boxH);
+                if (carrier) rect(bx + 1, by + 1, boxW - 2, boxH - 2);
+                text(bx + 4, by + 2, juce::String(num));
+            };
+            auto line = [&](int x1, int y1, int x2, int y2) {
+                if (x1 == x2) vline(x1, std::min(y1, y2), std::abs(y2 - y1));
+                else hline(std::min(x1, x2), y1, std::abs(x2 - x1));
+            };
+            const int rowY[2] = {y + 3, y + 3 + boxH + gap};
+            const int colX[4] = {x+3, x+3+boxW+gap, x+3+2*(boxW+gap), x+3+3*(boxW+gap)};
+            if (!four) {
+                switch (algo) {
+                    case 0: box(0,1,3,false); box(1,1,2,false); box(2,1,1,true);
+                        line(colX[0]+boxW,rowY[1]+5,colX[1],rowY[1]+5); line(colX[1]+boxW,rowY[1]+5,colX[2],rowY[1]+5); break;
+                    case 1: box(0,0,2,false); box(1,0,3,false); box(1,1,1,true);
+                        // [3] drops straight into [1]'s top; [2] drops then elbows right into [1]'s left
+                        line(colX[1]+5,rowY[0]+boxH,colX[1]+5,rowY[1]);
+                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]+5);
+                        line(colX[0]+5,rowY[1]+5,colX[1],rowY[1]+5); break;
+                    case 2: box(0,0,2,false); box(0,1,1,true); box(2,1,3,true);
+                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]); break;
+                    default: box(0,1,1,true); box(1,1,2,true); box(2,1,3,true); break;
+                }
+            } else {
+                switch (algo) {
+                    case 0: box(0,1,4,false); box(1,1,3,false); box(2,1,2,false); box(3,1,1,true);
+                        line(colX[0]+boxW,rowY[1]+5,colX[1],rowY[1]+5); line(colX[1]+boxW,rowY[1]+5,colX[2],rowY[1]+5); line(colX[2]+boxW,rowY[1]+5,colX[3],rowY[1]+5); break;
+                    case 1: box(0,0,4,false); box(0,1,3,true); box(2,0,2,false); box(2,1,1,true);
+                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[1]); line(colX[2]+5,rowY[0]+boxH,colX[2]+5,rowY[1]); break;
+                    case 2: box(0,0,3,false); box(1,0,4,false); box(2,0,2,false); box(2,1,1,true);
+                        // [4] feeds [2] directly; [3] routes through the gap below row 0 (never through [4])
+                        line(colX[1]+boxW,rowY[0]+5,colX[2],rowY[0]+5);
+                        line(colX[0]+5,rowY[0]+boxH,colX[0]+5,rowY[0]+boxH+2);
+                        line(colX[0]+5,rowY[0]+boxH+2,colX[2]+7,rowY[0]+boxH+2);
+                        line(colX[2]+7,rowY[0]+boxH+2,colX[2]+7,rowY[0]+boxH);
+                        // [2] drops into [1] offset left so it clears the [3] bus
+                        line(colX[2]+3,rowY[0]+boxH,colX[2]+3,rowY[1]); break;
+                    default: box(0,1,1,true); box(1,1,2,true); box(2,1,3,true); box(3,1,4,true); break;
+                }
+            }
+            break;
+        }
+        case WidgetHint::StackWave: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            const int amp = h / 2 - 3;
+            auto shapeAt = [&](double t) -> double {
+                const double saw = 2.0 * t - 1.0;
+                const double sqr = (t < 0.5) ? 1.0 : -1.0;
+                const double tri = (t < 0.5) ? (4.0 * t - 1.0) : (3.0 - 4.0 * t);
+                if (v < 0.5) return saw * (1.0 - v * 2.0) + sqr * (v * 2.0);
+                return sqr * (1.0 - (v - 0.5) * 2.0) + tri * ((v - 0.5) * 2.0);
+            };
+            auto drawCycle = [&](int off, bool stipple) {
+                int prevY = cy - static_cast<int>(shapeAt(0.0) * amp);
+                for (int i = 0; i < n; i += (stipple ? 2 : 1)) {
+                    const double t = static_cast<double>(i) / n * 2.0;  // 2 cycles
+                    const int xx = x + 1 + i;
+                    if (xx + off >= x + w - 1) break;
+                    const int py = cy - static_cast<int>(shapeAt(t - std::floor(t)) * amp);
+                    if (stipple) px(xx + off, py);
+                    else {
+                        px(xx, py);
+                        // connect discontinuous jumps with a vertical line
+                        if (std::abs(py - prevY) > 2) vline(xx, std::min(py, prevY), std::abs(py - prevY));
+                    }
+                    prevY = py;
+                }
+            };
+            drawCycle(0, false);      // solid center, 2 cycles
+            for (int c = 1; c <= 3; ++c) drawCycle(c * 2, true);  // stippled fanned copies
+            break;
+        }
+        case WidgetHint::Comp: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            // draw input==output diagonal + compressed curve above threshold
+            for (int i = 0; i < n; ++i) {
+                const double in = static_cast<double>(i) / (n - 1);
+                const double thr = 0.2 + v * 0.6;
+                double out;
+                if (in <= thr) out = in;
+                else out = thr + (in - thr) * 0.3;  // 3:1-ish above threshold
+                const int py = y + h - 2 - static_cast<int>(out * (h - 3));
+                px(x + 1 + i, py);
+            }
+            break;
+        }
+        case WidgetHint::Envelope: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            const int atk = static_cast<int>(n * 0.2);
+            const int dec = static_cast<int>(n * 0.3);
+            for (int i = 0; i < n; ++i) {
+                double e;
+                if (i < atk) e = static_cast<double>(i) / atk;
+                else if (i < atk + dec) e = 1.0 - (1.0 - v) * (i - atk) / dec;
+                else e = v;
+                const int py = y + h - 2 - static_cast<int>(e * (h - 3));
+                px(x + 1 + i, py);
+            }
+            break;
+        }
+        case WidgetHint::Drive: {
+            rect(x, y, w, h);
+            const int n = w - 2;
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(i) / n * 2.0 - 1.0;
+                const double drive = 1.0 + v * 6.0;
+                double s = std::tanh(t * drive);
+                const int py = cy - static_cast<int>(s * (h / 2 - 2));
+                px(x + 1 + i, py);
+            }
+            break;
+        }
+        case WidgetHint::Bipolar: {
+            rect(x, y, w, h);
+            const int mid = y + h / 2;
+            hline(x + 1, mid, w - 2);
+            const int fill = static_cast<int>((v - 0.5) * (w - 2));
+            if (fill >= 0) { hline(cx, mid - 1, fill); hline(cx, mid + 1, fill); }
+            else { hline(cx + fill, mid - 1, -fill); hline(cx + fill, mid + 1, -fill); }
+            px(cx, y + 1); px(cx, y + h - 2);
+            break;
+        }
+        case WidgetHint::Level:
+        default: {
+            // segmented vertical bar (not a solid brick)
+            rect(x, y, w, h);
+            const int segs = 8;
+            const int segH = (h - 2) / segs;
+            const int lit = static_cast<int>(v * segs);
+            for (int s = 0; s < segs; ++s) {
+                if (s < lit) {
+                    const int yy = y + h - 2 - (s + 1) * segH;
+                    hline(x + 1, yy, w - 2);
+                }
+            }
+            break;
+        }
+    }
+    (void)paramIndex;
+}
+
+void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type) {
+    rect(x, y, w, h);
+    const int n = w - 2;
+    const int amp = h / 2 - 3;
+    const int cy = y + h / 2;
+    const double amount = 0.5;
+    auto shape = [&](double t) -> double {
+        const double p = t - std::floor(t);
+        switch (type) {
+            case 0: { const double wv = std::min(2.0 * p, 0.5) + 0.6666667 * std::max(p - 0.25, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
+            case 1: { const double wv = std::min(2.0 * p, 0.5) + 2.0 * std::max(p - 0.75, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
+            case 2: { const double pw = 0.1 + amount * 0.8; return (p < pw) ? 1.0 : -1.0; }
+            case 3: return std::sin(6.283185307179586 * p) * (0.5 + amount * 0.5);
+            case 4: return (p < 0.5) ? std::sin(6.283185307179586 * p) : 0.0;
+            default: { const double wv = std::min(6.0 * p, 0.5) + 0.5454545 * std::max(p - 0.0833333, 0.0) - p; return (p + amount * wv) * 2.0 - 1.0; }
+        }
+    };
+    int prevY = cy - static_cast<int>(shape(0.0) * amp);
+    for (int i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / n * 2.0;  // 2 cycles
+        const int xx = x + 1 + i;
+        const int py = cy - static_cast<int>(shape(t) * amp);
+        px(xx, py);
+        if (std::abs(py - prevY) > 2) vline(xx, std::min(py, prevY), std::abs(py - prevY));
+        prevY = py;
+    }
+}
+
+void ExpanderEditor::drawChoiceLabel(int x, int y, int w, int h, const juce::String& label) {
+    rect(x, y, w, h);
+    const int tw = label.length() * 4 - 1;
+    const int tx = x + (w - tw) / 2;
+    const int ty = y + (h - 5) / 2;
+    text(tx, ty, label);
+}
+
+juce::String ExpanderEditor::choiceLabel(const ParamSpec& ps, float v) const {
+    const juce::String id = ps.name;
+    const int idx = choiceIndex(ps.numChoices > 0 ? ps.numChoices : choiceCount(id.toStdString()), v);
+    if (ps.choices != nullptr && ps.numChoices > 0) {
+        const int i = std::clamp(idx, 0, ps.numChoices - 1);
+        return juce::String(ps.choices[static_cast<size_t>(i)]);
+    }
+    if (id == "WAVE" || id == "Wave" || id == "Waveform")
+        return juce::StringArray{"SAW", "SQR", "TRI"}[std::min(2, idx)];
+    if (id == "VOICES")
+        return juce::StringArray{"1", "3", "5", "7"}[std::min(3, idx)];
+    if (id == "Mode")
+        return juce::StringArray{"606", "707", "808", "909"}[std::min(3, idx)];
+    if (id == "Voice")
+        return juce::StringArray{"KICK", "SNARE", "HAT", "RIDE", "TOM", "CRASH"}[std::min(5, idx)];
+    if (id == "CURVE")
+        return juce::StringArray{"SAW", "SQR", "PULSE", "DBL", "HALF", "RES"}[std::min(5, idx)];
+    if (id == "SRC")
+        return idx == 0 ? juce::String("INT") : (idx == 17 ? juce::String("EXT") : ("TRK" + juce::String(idx)));
+    if (id == "FREEZE")
+        return juce::String(juce::StringArray{"LIVE", "THRU", "FRZ"}[std::min(2, idx)]);
+    if (id == "OPS")
+        return idx == 0 ? juce::String("3OP") : juce::String("4OP");
+    if (id == "ALGO")
+        return juce::String(juce::StringArray{"3:SER", "3:BRCH", "3:DUAL", "3:PAR", "4:SER", "4:DUAL", "4:BRCH", "4:PAR"}[std::min(7, idx)]);
+    if (id.contains("RATIO")) {
+        static const char* kR[10] = {"x0.5","x1.0","x1.5","x2.0","x3.0","x4.0","x5.0","x6.0","x7.0","x8.0"};
+        return kR[std::min(9, ratioIndex(v))];
+    }
+    if (id == "Ops")
+        return juce::StringArray{"3OP", "4OP"}[std::min(1, idx)];
+    if (id == "Algorithm" || id == "Sync" || id == "Reverse")
+        return (v < 0.5f) ? juce::String("A") : juce::String("B");
+    if (id == "Unison")
+        return juce::String(juce::StringArray{"1", "2", "3", "3"}[std::min(3, idx)]);
+    return juce::String(juce::StringArray{"A", "B", "C", "D"}[std::min(3, idx)]);
+}
+
+juce::String ExpanderEditor::valueReadout(const ParamSpec& ps, float v) const {
+    if (ps.hint == WidgetHint::Choice || ps.hint == WidgetHint::AlgoDiagram || ps.hint == WidgetHint::PdCurve)
+        return choiceLabel(ps, v);
+    const double val = ps.min + (ps.max - ps.min) * v;
+    if (ps.bipolar)
+        return juce::String(val, 1);
+    if (ps.max <= 2.0)
+        return juce::String(val, 2);
+    if (ps.hint == WidgetHint::Level)
+        return juce::String(v, 2);
+    if (ps.max >= 100.0)
+        return juce::String(static_cast<int>(std::round(val)));
+    return juce::String(val, 1);
+}
+
+void ExpanderEditor::present(juce::Graphics& g) {
+    const int w = getWidth();
+    const int h = getHeight();
+    // Largest centered 4:3 rectangle that fits (crisp nearest-neighbor fill).
+    destW_ = std::min(w, h * 4 / 3);
+    destH_ = destW_ * 3 / 4;
+    ox_ = (w - destW_) / 2;
+    oy_ = (h - destH_) / 2;
+
+    juce::Image::BitmapData data(img_, juce::Image::BitmapData::writeOnly);
+    const juce::uint8 bg = 0x0b, fg = 0xe8;
+    for (int y = 0; y < kVH; ++y) {
+        juce::uint8* line = data.getLinePointer(y);
+        for (int x = 0; x < kVW; ++x) {
+            const juce::uint8 v = fb_[static_cast<size_t>(y) * kVW + x] ? fg : bg;
+            line[x * data.pixelStride] = v;
+            line[x * data.pixelStride + 1] = v;
+            line[x * data.pixelStride + 2] = v;
+        }
+    }
+    g.setColour(juce::Colours::black);
+    g.fillRect(ox_, oy_, destW_, destH_);
+    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+    g.drawImage(img_, ox_, oy_, destW_, destH_, 0, 0, kVW, kVH);
+}
+
+void ExpanderEditor::timerCallback() {
+    noteFlash_ *= 0.7f;
+    if (hotkeyCountdown_ > 0) --hotkeyCountdown_;
+    // Keep the page valid if the shown module does not support the arpeggiator.
+    const int nPips = pageCount();
+    if (page_ >= nPips) page_ = nPips - 1;
+    engine_.setSynthPage(page_);
+    // Auto-switch SYNTH page (A/B) when a Page A/B CC lands on the shown channel.
+    // Never jump out of Page C (ARP).
+    const unsigned int seq = engine_.synthCcSeq();
+    if (seq != lastSynthCcSeq_) {
+        lastSynthCcSeq_ = seq;
+        const int ch = engine_.synthCcChannel();
+        const int slot = engine_.synthCcSlot();
+        if (tab_ == 1 && ch == selectedChannel_ && slot >= 0 && slot < 16)
+            page_ = (slot < 8) ? 0 : 1;  // SYNTH A/B auto-switch (never on the ARP tab)
+    }
+    if (flw_) {
+        const int c = engine_.lastActiveChannel();
+        if (c >= 0 && c != lastFlwChannel_ && c < session_.profile.activeChannels) {
+            selectedChannel_ = c;
+            lastFlwChannel_ = c;
+        }
+    }
+    if (MidiInputRouter::verbose()) {
+        static int tick = 0;
+        if (++tick % 50 == 0) {  // ~1s at 50Hz
+            std::fprintf(stderr, "[diag] trk peaks:");
+            for (int t = 0; t < 4; ++t) std::fprintf(stderr, " T%d=%.3f", t + 1, engine_.trackPeak(t));
+            std::fprintf(stderr, "\n");
+            for (int c = 0; c < 16; ++c) {
+                Module* m = engine_.module(c);
+                if (m && std::string(m->id()) == "granular") {
+                    auto* g = static_cast<GranularModule*>(m);
+                    std::fprintf(stderr, "[diag] granular ch%d src=%d mode=%d grains=%d in=%.3f buf=%.3f out=%.3f\n",
+                                 c + 1, g->srcIndex(), g->mode(), g->activeGrains(), g->inPeak(), g->bufPeak(), g->outPeak());
+                }
+            }
+        }
+    }
+    repaint();
+}
+
+bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
+    const int kc = key.getKeyCode();
+
+    // Preset browser modal captures all keys while open.
+    if (presetBrowser_) {
+        const int pn = static_cast<int>(presetList_.size());
+        if (presetMode_ == 1) {
+            if (kc == juce::KeyPress::escapeKey) { presetMode_ = 0; repaint(); return true; }
+            if (kc == juce::KeyPress::returnKey) { savePresetNamed(); return true; }
+            if (kc == juce::KeyPress::backspaceKey) { presetName_ = presetName_.dropLastCharacters(1); repaint(); return true; }
+            if (kc >= 32 && kc < 127) { presetName_ += juce::String::charToString(static_cast<char>(kc)); repaint(); return true; }
+            return true;
+        }
+        if (kc == juce::KeyPress::escapeKey) { closePresetBrowser(); return true; }
+        if (kc == juce::KeyPress::upKey) { if (pn > 0) presetIndex_ = (presetIndex_ + pn - 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (pn > 0) presetIndex_ = (presetIndex_ + 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) { loadPresetAt(presetIndex_); return true; }
+        if (kc == 's' || kc == 'S') { presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); return true; }
+        if (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey) { deletePresetAt(presetIndex_); return true; }
+        return true;
+    }
+
+    const int n = session_.profile.activeChannels;
+    const int cols = 4;
+    const int rows = (n + cols - 1) / cols;
+    auto setTab = [this](int t) {
+        tab_ = t;
+        focusLevel_ = 0;
+        // engine activeTab: 0=SYNTH, 1=ARP, 2=TRK FX, 3=MASTER
+        engine_.setActiveTab(t <= 1 ? 0 : (t == 2 ? 1 : (t == 3 ? 2 : 3)));
+    };
+    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 5) % 5); };
+
+    // Tab quick-keys: F1-F5 (Q/E, Tab, Left/Right still cycle tabs).
+    if (kc == juce::KeyPress::F1Key) { setTab(0); repaint(); return true; }
+    if (kc == juce::KeyPress::F2Key) { setTab(1); repaint(); return true; }
+    if (kc == juce::KeyPress::F3Key) { setTab(2); repaint(); return true; }
+    if (kc == juce::KeyPress::F4Key) { setTab(3); repaint(); return true; }
+    if (kc == juce::KeyPress::F5Key) { setTab(4); repaint(); return true; }
+    if (kc == 'q' || kc == 'Q') { cycleTab(-1); repaint(); return true; }
+    if (kc == 'e' || kc == 'E') { cycleTab(1); repaint(); return true; }
+    if (kc == juce::KeyPress::tabKey) { cycleTab(key.getModifiers().isShiftDown() ? -1 : 1); repaint(); return true; }
+
+    // Track hotkeys 1-8; double-tap the same key toggles to the upper bank (9-16).
+    if (kc >= '1' && kc <= '8') {
+        const int d = kc - '1';
+        if (lastHotkey_ == d && hotkeyCountdown_ > 0) trackBank_ ^= 1;
+        lastHotkey_ = d;
+        hotkeyCountdown_ = 12;  // ~0.4s at 30Hz timer
+        selectedTrack_ = trackBank_ * 8 + d;
+        if (selectedTrack_ >= kNumTracks) selectedTrack_ %= kNumTracks;
+        engine_.setFocusTrack(selectedTrack_);
+        tab_ = 2; focusLevel_ = 0; engine_.setActiveTab(1);  // show that track's FX
+        repaint();
+        return true;
+    }
+
+    const bool up = (kc == juce::KeyPress::upKey);
+    const bool down = (kc == juce::KeyPress::downKey);
+    const bool left = (kc == juce::KeyPress::leftKey);
+    const bool right = (kc == juce::KeyPress::rightKey);
+
+    if (focusLevel_ == 0) {
+        // Tab bar focus
+        if (left || right) { cycleTab(right ? 1 : -1); repaint(); return true; }
+        if (down || kc == juce::KeyPress::returnKey) {
+            focusLevel_ = 1; gridRow_ = 0; gridCol_ = 0; tracksFocus_ = 0;
+            repaint(); return true;
+        }
+    } else {
+        // Grid focus
+        if (tab_ == 0) {
+            int col = tracksFocus_ % cols, row = tracksFocus_ / cols;
+            if (up && row == 0) { focusLevel_ = 0; repaint(); return true; }
+            if (left) col = (col + cols - 1) % cols;
+            else if (right) col = (col + 1) % cols;
+            else if (up) row = (row + rows - 1) % rows;
+            else if (down) row = (row + 1) % rows;
+            else if (kc == juce::KeyPress::returnKey) {
+                selectedChannel_ = tracksFocus_; lastFlwChannel_ = -1; setTab(1); repaint(); return true;
+            }
+            tracksFocus_ = row * cols + col;
+            if (tracksFocus_ >= n) tracksFocus_ = (tracksFocus_ + n - 1) % n;
+            repaint(); return true;
+        } else if (tab_ == 1) {
+            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
+            if (left) {
+                if (gridCol_ == 0) { cyclePage(1); gridCol_ = 3; }
+                else gridCol_--;
+            } else if (right) {
+                if (gridCol_ == 3) { cyclePage(1); gridCol_ = 0; }
+                else gridCol_++;
+            } else if (up) gridRow_ = (gridRow_ + 1) % 2;
+            else if (down) gridRow_ = (gridRow_ + 1) % 2;
+            repaint(); return true;
+        } else {
+            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
+            if (left) gridCol_ = (gridCol_ + cols - 1) % cols;
+            else if (right) gridCol_ = (gridCol_ + 1) % cols;
+            else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
+            repaint(); return true;
+        }
+    }
+
+    // Page toggle (when not consumed by grid nav)
+    if (up || kc == 'a' || kc == 'b' || kc == ' ') { cyclePage(1); }
+    else if (kc == '[' || kc == ',') { selectedChannel_ = (selectedChannel_ + n - 1) % n; lastFlwChannel_ = -1; }
+    else if (kc == ']' || kc == '.') { selectedChannel_ = (selectedChannel_ + 1) % n; lastFlwChannel_ = -1; }
+    else if (kc == 'm' || kc == 'M') handleHit(H_MODULE, 0);
+    else if (kc == 'p' || kc == 'P') handleHit(H_PRS, 0);
+    else if (kc == 'f' || kc == 'F') flw_ = !flw_;
+    else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); }
+    else if (kc == 'u' || kc == 'U') { usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; }
+    else if (kc == '?' || kc == 'h' || kc == 'H') help_ = !help_;
+    else return false;
+    repaint();
+    return true;
+}
+
+void ExpanderEditor::paint(juce::Graphics& g) {
+    clear();
+    hits_.clear();
+    const DeviceProfile& prof = session_.profile;
+    const Module* mod = engine_.module(selectedChannel_);
+
+    // ---- Top status bar (persistent) ----
+    hline(0, 11, kVW);
+    text(2, 2, prof.label());
+    addHit(0, 0, 40, 10, H_NONE, 0);
+    text(46, 2, audio_.active() ? "OW OK" : "OW--");
+    const unsigned int nn = engine_.noteOnCount();
+    const unsigned int cc = engine_.ccCount();
+    if (nn != lastNoteOn_) { noteFlash_ = 1.0f; lastNoteOn_ = nn; }
+    if (cc != lastCc_) lastCc_ = cc;
+    text(78, 2, noteFlash_ > 0.4f ? "NOTE!" : "MIDI");
+
+    // clickable selectors
+    text(108, 2, "CH" + juce::String(selectedChannel_ + 1)); addHit(106, 0, 26, 10, H_CH, 0);
+    const char* mid = mod != nullptr ? mod->id() : "NONE";
+    text(136, 2, "[" + juce::String(mid) + "]"); addHit(134, 0, 70, 10, H_MODULE, 0);
+    text(234, 2, usbSend_ ? "USB+" : "USB-"); addHit(232, 0, 30, 10, H_USB, 0);
+    text(266, 2, session_.ccBank == 0 ? "CC16" : "CC70"); addHit(264, 0, 30, 10, H_CCBANK, 0);
+    text(208, 2, "PRS"); addHit(206, 0, 24, 10, H_PRS, 0);
+
+    // ---- Tabs ----
+    const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "TRK FX", "MASTER"};
+    for (int i = 0; i < 5; ++i) {
+        const int tx = 2 + i * 38;
+        if (i == tab_) rect(tx, 13, 36, 9); else hline(tx, 21, 36);
+        text(tx + 2, 15, tabs[i]);
+        addHit(tx, 13, 36, 9, H_TAB, i);
+    }
+    // CC focus / FLW / help toggles on the right of the tab row
+    text(196, 15, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(194, 13, 48, 9, H_CCFOCUS, 0);
+    text(246, 15, flw_ ? "FLW+" : "FLW-"); addHit(244, 13, 30, 9, H_FLW, 0);
+    text(300, 15, "?"); addHit(298, 13, 10, 9, H_HELP, 0);
+    hline(0, 23, kVW);
+
+    // ---- Tab body ----
+    const int bodyY = 26;
+    if (tab_ == 0) {
+        // TRACKS grid: one tile per active channel
+        const int cols = 4;
+        const int tw = 76, th = 40, gx = 4, gy = bodyY;
+        const int n = prof.activeChannels;
+        for (int i = 0; i < n; ++i) {
+            const int col = i % cols, row = i / cols;
+            const int x = gx + col * (tw + 2);
+            const int y = gy + row * (th + 2);
+            rect(x, y, tw, th);
+            if (i == tracksFocus_) rect(x + 1, y + 1, tw - 2, th - 2);  // highlight
+            const Module* tm = engine_.module(i);
+            text(x + 2, y + 2, "CH" + juce::String(i + 1));
+            text(x + 2, y + 10, tm ? tm->id() : "NONE");
+            text(x + 2, y + 18, "RX:" + juce::String(i + 1));
+            if (noteFlash_ > 0.4f && i == selectedChannel_) text(x + 40, y + 2, "NOTE");
+            bar(x + 2, y + 28, tw - 4, 7, engine_.trackPeak(i));
+            addHit(x, y, tw, th, H_TRACKSELECT, i);
+        }
+    } else if (tab_ == 1) {
+        // SYNTH: strictly 2 pages (A = FLTR, B = AMP).
+        for (int i = 0; i < 8; ++i) {
+            const int col = i % 4;
+            const int row = i / 4;
+            const int x = 4 + col * 79;
+            const int y = bodyY + row * 84;
+            const int idx = page_ * 8 + i;
+            const ParamSpec* ps = (mod != nullptr && idx < mod->numParams())
+                                      ? &mod->params()[idx] : nullptr;
+            text(x, y, ps ? ps->name : "----");
+            float v = 0.0f;
+            if (mod != nullptr) {
+                v = engine_.paramMirror(selectedChannel_, idx);
+                if (v < 0.0f)
+                    v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)]);
+            }
+            if (ps && ps->hint == WidgetHint::PdCurve)
+                drawPdCurve(x, y + 8, 72, 40, choiceIndex(ps->numChoices, v));
+            else if (ps && ps->hint == WidgetHint::Choice)
+                drawChoiceLabel(x, y + 8, 72, 40, choiceLabel(*ps, v));
+            else
+                drawWidget(ps ? ps->hint : WidgetHint::Dial, x, y + 8, 72, 40, v, idx);
+            const juce::String ro = ps ? valueReadout(*ps, v) : juce::String("--");
+            text(x, y + 52, ro);
+            text(x + 44, y + 52, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col)
+                rect(x + 33, y + 60, 8, 3);
+            addHit(x, y + 8, 72, 40, H_PARAM, idx);
+        }
+        // page pips [A] [B]
+        for (int p = 0; p < 2; ++p) {
+            const int px0 = 148 + p * 12;
+            const int py0 = 200;
+            if (p == page_) { rect(px0, py0, 10, 10); text(px0 + 3, py0 + 2, p == 0 ? "A" : "B"); }
+            else rect(px0 + 1, py0 + 1, 7, 7);
+            addHit(px0, py0, 11, 11, H_PAGE, 0);
+        }
+    } else if (tab_ == 2) {
+        // ARP tab: 8 arpeggiator params, or an N/A notice for non-pitched modules.
+        if (mod == nullptr || !mod->supportsArp()) {
+            text(40, 90, "ARP N/A FOR THIS MODULE");
+        } else {
+            static const char* arpNames[8] = {"ARP", "MODE", "RATE", "OCT", "GATE", "SWING", "VEL", "BPM"};
+            static const char* arpChoices0[3] = {"OFF", "ON", "HOLD"};
+            static const char* arpChoices1[6] = {"UP", "DOWN", "UP-DN", "DN-UP", "RAND", "ORDER"};
+            static const char* arpChoices2[8] = {"1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+            static const char* arpChoices3[4] = {"1", "2", "3", "4"};
+            static const char* arpChoices6[3] = {"KEY", "FIX", "ACC"};
+            const double arpDef[8] = {0.0, 0.0, 0.25, 0.0, 0.444, 0.0, 0.0, 0.4};
+            auto arpChoice = [&](int i, float v) -> juce::String {
+                const int idx = std::clamp(static_cast<int>(v * (i == 1 ? 6 : i == 2 ? 8 : i == 3 ? 4 : 3)), 0, 99);
+                switch (i) {
+                    case 0: return arpChoices0[std::min(2, idx)];
+                    case 1: return arpChoices1[std::min(5, idx)];
+                    case 2: return arpChoices2[std::min(7, idx)];
+                    case 3: return arpChoices3[std::min(3, idx)];
+                    case 6: return arpChoices6[std::min(2, idx)];
+                    default: return juce::String();
+                }
+            };
+            const bool clkActive = g_midiClock.active.load(std::memory_order_relaxed) != 0;
+            const double clkBpm = g_midiClock.bpm.load(std::memory_order_relaxed);
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4;
+                const int row = i / 4;
+                const int x = 4 + col * 79;
+                const int y = bodyY + row * 84;
+                float v = engine_.paramMirror(selectedChannel_, i);
+                if (v < 0.0f) v = static_cast<float>(arpDef[i]);
+                juce::String name = arpNames[i];
+                juce::String readout;
+                WidgetHint hw = WidgetHint::Dial;
+                switch (i) {
+                    case 0: case 1: case 2: case 3: case 6: hw = WidgetHint::Choice; readout = arpChoice(i, v); break;
+                    case 4: readout = juce::String(0.10 + v * 0.90, 2); break;
+                    case 5: readout = juce::String(0.50 + v * 0.25, 2); break;
+                    default: {
+                        const double intBpm = 40.0 + v * 200.0;
+                        readout = (clkActive && clkBpm > 1.0)
+                                      ? ("CLK " + juce::String(clkBpm, 0))
+                                      : ("INT " + juce::String(intBpm, 0));
+                        break;
+                    }
+                }
+                text(x, y, name);
+                if (hw == WidgetHint::Choice)
+                    drawChoiceLabel(x, y + 8, 72, 40, readout);
+                else
+                    drawWidget(hw, x, y + 8, 72, 40, v, i);
+                text(x, y + 52, readout);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col)
+                    rect(x + 33, y + 60, 8, 3);
+                addHit(x, y + 8, 72, 40, H_PARAM, i);
+            }
+        }
+    } else if (tab_ == 3) {
+        // track FX: 2 rows of 4
+        const char* names[8] = {"LVL", "LOW", "MID", "HI", "DRV", "DLY", "REV", "PAN"};
+        for (int i = 0; i < 8; ++i) {
+            const int col = i % 4, row = i / 4;
+            const int x = 4 + col * 79;
+            const int y = bodyY + row * 84;
+            text(x, y, names[i]);
+            float v = 0.0f;
+            const float mir = engine_.fxMirror(i);
+            if (mir >= 0.0f) {
+                v = mir;
+            } else {
+                switch (i) {
+                    case 0: v = session_.trackGain[static_cast<size_t>(selectedTrack_)] / 2.0f; break;
+                    case 1: v = (session_.trackLow[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                    case 2: v = (session_.trackMid[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                    case 3: v = (session_.trackHigh[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                    case 4: v = session_.trackDrive[static_cast<size_t>(selectedTrack_)]; break;
+                    case 5: v = session_.trackSendDelay[static_cast<size_t>(selectedTrack_)]; break;
+                    case 6: v = session_.trackSendReverb[static_cast<size_t>(selectedTrack_)]; break;
+                    case 7: v = (session_.trackPan[static_cast<size_t>(selectedTrack_)] + 1.0) / 2.0; break;
+                }
+            }
+            drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 8, 72, 40, v, i);
+            const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)]
+                                         : v * (i == 0 ? 2.0 : 1.0);
+            text(x, y + 52, juce::String(disp, 2));
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 33, y + 60, 8, 3);
+            addHit(x, y + 8, 72, 40, H_FX, i);
+        }
+    } else {
+        // master: page A = delay/reverb/comp, page B = sidechain + comp
+        const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMTX", "THR", "RATIO", "GAIN"};
+        const char* namesB[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
+        const char** names = (masterPage_ == 0) ? namesA : namesB;
+        const int base = masterPage_ * 8;
+        const int maxSide = session_.profile.activeChannels;  // 16 (DT2) or 8 (DT1)
+        auto scsName = [&]() -> juce::String {
+            int src = engine_.masterScSource();
+            if (src <= 0) return "MAIN";
+            if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
+            int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch);
+        };
+        for (int i = 0; i < 8; ++i) {
+            const int col = i % 4, row = i / 4;
+            const int x = 4 + col * 79;
+            const int y = bodyY + row * 84;
+            text(x, y, names[i]);
+            float v = 0.0f;
+            const float mir = engine_.masterMirror(base + i);
+            if (mir >= 0.0f) {
+                v = mir;
+            } else if (masterPage_ == 0) {
+                switch (i) {
+                    case 0: v = session_.delayDivision / 2.0; break;
+                    case 1: v = session_.delayFeedback / 0.95; break;
+                    case 2: v = session_.delayMix; break;
+                    case 3: v = session_.reverbSize; break;
+                    case 4: v = session_.reverbMix; break;
+                    case 5: v = (session_.masterThreshold + 60.0) / 60.0; break;
+                    case 6: v = (session_.masterRatio - 1.0) / 19.0; break;
+                    case 7: v = (session_.masterGain + 24.0) / 48.0; break;
+                }
+            } else {
+                switch (i) {
+                    case 0: v = engine_.masterScSource() / 32.0; break;
+                    case 1: v = (session_.masterAttack - 0.1) / 499.9; break;
+                    case 2: v = (session_.masterRelease - 1.0) / 1999.0; break;
+                    case 3: v = session_.masterScHpf / 2000.0; break;
+                    case 4: v = session_.masterCompMix; break;
+                    case 5: v = (session_.masterThreshold + 60.0) / 60.0; break;
+                    case 6: v = (session_.masterRatio - 1.0) / 19.0; break;
+                    case 7: v = (session_.masterGain + 24.0) / 48.0; break;
+                }
+            }
+            // Widget hint + readout.
+            WidgetHint hw = WidgetHint::Level;
+            juce::String readout = juce::String(v, 2);
+            if (masterPage_ == 0) {
+                if (i == 5 || i == 6) hw = WidgetHint::Comp;
+                else if (i == 0) hw = WidgetHint::Envelope;
+            } else {
+                switch (i) {
+                    case 0: hw = WidgetHint::Choice; readout = scsName(); break;
+                    case 1: hw = WidgetHint::Envelope; readout = juce::String(0.1 + v * 499.9, 1); break;
+                    case 2: hw = WidgetHint::Envelope; readout = juce::String(1.0 + v * 1999.0, 0); break;
+                    case 3: hw = WidgetHint::Filter; readout = juce::String(v * 2000.0, 0); break;
+                    case 4: hw = WidgetHint::Level; break;
+                    case 5: case 6: hw = WidgetHint::Comp; break;
+                    default: hw = WidgetHint::Level; break;
+                }
+            }
+            if (hw == WidgetHint::Choice)
+                drawChoiceLabel(x, y + 8, 72, 40, readout);
+            else
+                drawWidget(hw, x, y + 8, 72, 40, v, base + i);
+            text(x, y + 52, readout);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 33, y + 60, 8, 3);
+            addHit(x, y + 8, 72, 40, H_MASTER, base + i);
+        }
+        // page pips
+        for (int p = 0; p < 2; ++p) {
+            const int px0 = 148 + p * 12;
+            const int py0 = 200;
+            if (p == masterPage_) { rect(px0, py0, 10, 10); text(px0 + 3, py0 + 2, p == 0 ? "A" : "B"); }
+            else rect(px0 + 1, py0 + 1, 7, 7);
+            addHit(px0, py0, 11, 11, H_MASTERPAGE, 0);
+        }
+    }
+
+    // ---- Bottom telemetry bar (always visible) ----
+    const int ty = kVH - 16;
+    hline(0, ty - 2, kVW);
+    text(2, ty, "TRK" + juce::String(selectedTrack_ + 1));
+    bar(22, ty, 40, 7, engine_.trackPeak(selectedTrack_));
+    text(66, ty, "MST");
+    bar(86, ty, 40, 7, engine_.masterPeak());
+    text(130, ty, "GR");
+    bar(146, ty, 30, 7, engine_.compGainReduction() / 100.0f);
+    text(180, ty, noteFlash_ > 0.4f ? "NOTE" : "---");
+    text(206, ty, "NT" + juce::String(nn));
+    text(238, ty, "CC" + juce::String(cc));
+    text(270, ty, prof.stereoTracks ? "ST" : "MO");
+    // track selector
+    text(290, ty, "<" + juce::String(selectedTrack_ + 1) + ">");
+    addHit(288, ty - 1, 12, 9, H_TRACK, (selectedTrack_ + 15) % 16);
+    addHit(306, ty - 1, 12, 9, H_TRACK, (selectedTrack_ + 1) % 16);
+
+    if (help_) {
+        rect(20, 30, 280, 170);
+        text(28, 36, "KEYS");
+        text(28, 46, "F1-F5 TABS  Q/E TAB  TAB");
+        text(28, 54, "1-8 TRACK  DBLTAP=9-16 BANK");
+        text(28, 62, "TABBAR: L/R TAB  DOWN ENTER GRID");
+        text(28, 70, "GRID: ARROWS MOVE  UP@ROW0 BACK");
+        text(28, 78, "SYNTH: L/R EDGE FLIPS PAGE");
+        text(28, 86, "TRACKS: ENTER OPENS SYNTH");
+        text(28, 94, "M MODULE  F FLW  C CC:FOCUS");
+        text(28, 102, "U USB+  [/] CHANNEL  ? HELP");
+        text(28, 110, "CC70-77 A/TRK/MSTR  CC78-85 B");
+    }
+
+    if (presetBrowser_) drawPresetBrowser();
+
+    present(g);
+}
+
+void ExpanderEditor::visibilityChanged() {
+    if (isShowing()) grabKeyboardFocus();
+}
+
+void ExpanderEditor::resized() {
+    repaint();
+}
+
+void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
+    grabKeyboardFocus();
+    const int x = vx(e.x);
+    const int y = vy(e.y);
+    // Reverse order: later-drawn hits (e.g. modal overlay) sit on top.
+    for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
+        const Hit& h = *it;
+        if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER) {
+                dragParam_ = h.arg;
+                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : 3;
+                const float v = std::clamp(static_cast<float>(x - h.x) / h.w, 0.0f, 1.0f);
+                if (dragKind_ == 1) {
+                    if (tab_ == 2) {
+                        engine_.setChannelArpParam(selectedChannel_, h.arg, v);  // ARP tab (arg 0..7)
+                    } else {
+                        const int idx = h.arg;  // SYNTH hit already stores the absolute 0..15 index
+                        engine_.setChannelParam(selectedChannel_, idx, v);
+                        engine_.setParamMirror(selectedChannel_, idx, v);
+                        if (idx >= 0 && idx < 16)
+                            session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)] = v;
+                    }
+                } else if (dragKind_ == 2) {
+                    engine_.setFocusTrack(selectedTrack_);
+                    engine_.setTrackFxParam(h.arg, v);
+                } else {
+                    engine_.setMasterFxParam(h.arg, v);
+                }
+                repaint();
+                return;
+            }
+            handleHit(h.action, h.arg);
+            return;
+        }
+    }
+}
+
+void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
+    if (dragParam_ < 0) return;
+    const int x = vx(e.x);
+    const float v = std::clamp(static_cast<float>(x - (4 + (dragParam_ % 4) * 79)) / 72.0f, 0.0f, 1.0f);
+    if (dragKind_ == 1 && (tab_ == 1 || tab_ == 2)) {
+        if (tab_ == 2) {
+            engine_.setChannelArpParam(selectedChannel_, dragParam_, v);
+        } else {
+            const int idx = dragParam_;  // absolute 0..15 (hit stored absolute index)
+            engine_.setChannelParam(selectedChannel_, idx, v);
+            engine_.setParamMirror(selectedChannel_, idx, v);
+            if (idx >= 0 && idx < 16)
+                session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)] = v;
+        }
+    } else if (dragKind_ == 2) {
+        engine_.setFocusTrack(selectedTrack_);
+        engine_.setTrackFxParam(dragParam_, v);
+    } else if (dragKind_ == 3) {
+        engine_.setMasterFxParam(dragParam_, v);
+    }
+    repaint();
+}
+
+void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; }
+
+}  // namespace expander

@@ -1,0 +1,180 @@
+#include "SessionJson.h"
+
+namespace expander {
+
+namespace {
+juce::var arrayToVar(const std::array<double, 16>& a) {
+    juce::Array<juce::var> arr;
+    for (double v : a) arr.add(v);
+    return juce::var(arr);
+}
+void varToArray(const juce::var& v, std::array<double, 16>& a) {
+    if (v.isArray()) {
+        const auto* arr = v.getArray();
+        for (int i = 0; i < 16 && i < arr->size(); ++i) {
+            a[static_cast<size_t>(i)] = (*arr)[i];
+        }
+    }
+}
+juce::var arrayToVar8(const std::array<double, 8>& a) {
+    juce::Array<juce::var> arr;
+    for (double v : a) arr.add(v);
+    return juce::var(arr);
+}
+void varToArray8(const juce::var& v, std::array<double, 8>& a) {
+    if (v.isArray()) {
+        const auto* arr = v.getArray();
+        for (int i = 0; i < 8 && i < arr->size(); ++i) {
+            a[static_cast<size_t>(i)] = (*arr)[i];
+        }
+    }
+}
+}  // namespace
+
+juce::var SessionJson::toVar(const Session& s) {
+    juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+    juce::Array<juce::var> mods;
+    for (const auto& m : s.channelModule) mods.add(juce::var(m));
+    obj->setProperty("channelModule", juce::var(mods));
+
+    juce::Array<juce::var> cparams;
+    for (const auto& p : s.channelParam) cparams.add(arrayToVar(p));
+    obj->setProperty("channelParam", juce::var(cparams));
+
+    juce::Array<juce::var> carps;
+    for (const auto& a : s.channelArp) carps.add(arrayToVar8(a));
+    obj->setProperty("channelArp", juce::var(carps));
+
+    auto setArr = [&](const char* key, const std::array<double, 16>& a) {
+        obj->setProperty(key, arrayToVar(a));
+    };
+    setArr("channelGain", s.channelGain);
+    setArr("channelPan", s.channelPan);
+    setArr("channelSendDelay", s.channelSendDelay);
+    setArr("channelSendReverb", s.channelSendReverb);
+    setArr("trackGain", s.trackGain);
+    setArr("trackPan", s.trackPan);
+    setArr("trackLow", s.trackLow);
+    setArr("trackMid", s.trackMid);
+    setArr("trackHigh", s.trackHigh);
+    setArr("trackDrive", s.trackDrive);
+    setArr("trackSendDelay", s.trackSendDelay);
+    setArr("trackSendReverb", s.trackSendReverb);
+
+    obj->setProperty("delayBpm", s.delayBpm);
+    obj->setProperty("delayDivision", s.delayDivision);
+    obj->setProperty("delayFeedback", s.delayFeedback);
+    obj->setProperty("delayMix", s.delayMix);
+    obj->setProperty("reverbSize", s.reverbSize);
+    obj->setProperty("reverbDecay", s.reverbDecay);
+    obj->setProperty("reverbMix", s.reverbMix);
+    obj->setProperty("masterThreshold", s.masterThreshold);
+    obj->setProperty("masterRatio", s.masterRatio);
+    obj->setProperty("masterAttack", s.masterAttack);
+    obj->setProperty("masterRelease", s.masterRelease);
+    obj->setProperty("masterMakeup", s.masterMakeup);
+    obj->setProperty("masterGain", s.masterGain);
+    obj->setProperty("masterScSource", s.masterScSource);
+    obj->setProperty("masterScHpf", s.masterScHpf);
+    obj->setProperty("masterCompMix", s.masterCompMix);
+    obj->setProperty("usbSend", s.usbSend);
+    obj->setProperty("ccBank", s.ccBank);
+    obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
+    return juce::var(obj.get());
+}
+
+Session SessionJson::fromVar(const juce::var& v) {
+    Session s;
+    s.reset();
+    if (!v.isObject()) return s;
+    auto* obj = v.getDynamicObject();
+    if (obj == nullptr) return s;
+
+    if (obj->hasProperty("channelModule")) {
+        const auto* arr = obj->getProperty("channelModule").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                s.channelModule[static_cast<size_t>(i)] = (*arr)[i].toString().toStdString();
+            }
+        }
+    }
+    if (obj->hasProperty("channelParam")) {
+        const auto* arr = obj->getProperty("channelParam").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                varToArray((*arr)[i], s.channelParam[static_cast<size_t>(i)]);
+            }
+        }
+    }
+    if (obj->hasProperty("channelArp")) {
+        const auto* arr = obj->getProperty("channelArp").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                varToArray8((*arr)[i], s.channelArp[static_cast<size_t>(i)]);
+            }
+        }
+    }
+    // Never default to 40 BPM: a missing/zero BPM slot falls back to 120 (norm 0.40).
+    for (auto& a : s.channelArp)
+        if (a[static_cast<size_t>(7)] <= 0.0) a[static_cast<size_t>(7)] = 0.4;
+    auto getArr = [&](const char* key, std::array<double, 16>& a) {
+        if (obj->hasProperty(key)) varToArray(obj->getProperty(key), a);
+    };
+    getArr("channelGain", s.channelGain);
+    getArr("channelPan", s.channelPan);
+    getArr("channelSendDelay", s.channelSendDelay);
+    getArr("channelSendReverb", s.channelSendReverb);
+    getArr("trackGain", s.trackGain);
+    getArr("trackPan", s.trackPan);
+    getArr("trackLow", s.trackLow);
+    getArr("trackMid", s.trackMid);
+    getArr("trackHigh", s.trackHigh);
+    getArr("trackDrive", s.trackDrive);
+    getArr("trackSendDelay", s.trackSendDelay);
+    getArr("trackSendReverb", s.trackSendReverb);
+
+    auto getD = [&](const char* key, double& d) {
+        if (obj->hasProperty(key)) d = obj->getProperty(key);
+    };
+    getD("delayBpm", s.delayBpm);
+    getD("delayDivision", s.delayDivision);
+    getD("delayFeedback", s.delayFeedback);
+    getD("delayMix", s.delayMix);
+    getD("reverbSize", s.reverbSize);
+    getD("reverbDecay", s.reverbDecay);
+    getD("reverbMix", s.reverbMix);
+    getD("masterThreshold", s.masterThreshold);
+    getD("masterRatio", s.masterRatio);
+    getD("masterAttack", s.masterAttack);
+    getD("masterRelease", s.masterRelease);
+    getD("masterMakeup", s.masterMakeup);
+    getD("masterGain", s.masterGain);
+    if (obj->hasProperty("masterScSource")) s.masterScSource = obj->getProperty("masterScSource");
+    getD("masterScHpf", s.masterScHpf);
+    getD("masterCompMix", s.masterCompMix);
+    if (obj->hasProperty("usbSend")) s.usbSend = obj->getProperty("usbSend");
+    if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
+    if (obj->hasProperty("deviceMode")) {
+        const int m = obj->getProperty("deviceMode");
+        s.profile = DeviceProfile::forMode(m == 1 ? DeviceMode::DT1 : DeviceMode::DT2);
+    }
+    return s;
+}
+
+bool SessionJson::save(const Session& s, const juce::File& file) {
+    const juce::var v = toVar(s);
+    const juce::String json = juce::JSON::toString(v, true);
+    return file.replaceWithText(json);
+}
+
+Session SessionJson::load(const juce::File& file) {
+    if (!file.existsAsFile()) {
+        Session s;
+        s.reset();
+        return s;
+    }
+    const auto parsed = juce::JSON::parse(file);
+    return fromVar(parsed);
+}
+
+}  // namespace expander

@@ -1,0 +1,58 @@
+#pragma once
+
+#include <memory>
+#include <vector>
+
+#include "Module.h"
+#include "Arpeggiator.h"
+
+namespace expander {
+
+class Channel {
+public:
+    Channel();
+    ~Channel();
+
+    void setModule(std::unique_ptr<Module> module);
+    Module* module() const { return std::atomic_load(&module_).get(); }
+    // Audio-thread-safe: returns a copy that keeps the module alive for the block.
+    std::shared_ptr<Module> modulePtr() const { return std::atomic_load(&module_); }
+
+    void setParam(int index, double norm);
+    void setArpParam(int index, double norm) { arp_.setParam(index, norm); }
+    Arpeggiator& arp() { return arp_; }
+    // Run the arpeggiator over this channel's events; returns the generated event count.
+    int arpProcess(const MidiEvent* evts, int n, MidiEvent* out, int outCap, int frames) {
+        return arp_.process(evts, n, out, outCap, frames);
+    }
+    bool supportsArp() const { return module() != nullptr && module()->supportsArp(); }
+    bool arpEnabled() const { return arp_.enabled(); }
+    void setGain(double g) { gain_ = g; }
+    void setPan(double p) { pan_ = p; }
+    double gain() const { return gain_; }
+    double pan() const { return pan_; }
+
+    void setSendDelay(double s) { sendDelay_ = s; }
+    void setSendReverb(double s) { sendReverb_ = s; }
+    double sendDelay() const { return sendDelay_; }
+    double sendReverb() const { return sendReverb_; }
+
+    void prepare(double sampleRate, int maxBlock);
+    void process(const MidiEvent* evts, int n,
+                 const float* inL, const float* inR,
+                 float* L, float* R, int frames);
+    void reset();
+
+private:
+    std::shared_ptr<Module> module_;
+    Arpeggiator arp_;
+    std::vector<MidiEvent> arpEvents_;
+    double gain_ = 1.0;
+    double pan_ = 0.0;
+    double sendDelay_ = 0.0;
+    double sendReverb_ = 0.0;
+    std::vector<float> tmpL_;
+    std::vector<float> tmpR_;
+};
+
+}  // namespace expander
