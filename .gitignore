@@ -17,6 +17,7 @@ Makefile
 .config/
 config/session.json
 shots/
+Design overhaul/
 *.ppm
 # OS junk
 .DS_Store
