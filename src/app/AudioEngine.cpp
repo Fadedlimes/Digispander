@@ -158,7 +158,13 @@ void AudioEngine::setMasterCompMix(double m) { master_.setMix(m); }
 
 void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int nMidi,
                          float* outLocalL, float* outLocalR,
-                         float* outUsbL, float* outUsbR, int frames) {
+                          float* outUsbL, float* outUsbR, int frames) {
+    if (frames <= 0) return;
+    if (static_cast<size_t>(frames) > dryL_.size()) {
+        static bool warned = false;
+        if (!warned) { warned = true; std::fprintf(stderr, "[expander] block %d > maxBlock %zu (buffers not prepared?)\n", frames, dryL_.size()); }
+        return;
+    }
     std::fill(dryL_.begin(), dryL_.begin() + frames, 0.0f);
     std::fill(dryR_.begin(), dryR_.begin() + frames, 0.0f);
     std::fill(delayInL_.begin(), delayInL_.begin() + frames, 0.0f);
@@ -206,8 +212,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             continue;  // tapped by granular: keep pre-fader audio in ctx, drop dry
         }
         TrackFx& fx = tracks_[static_cast<size_t>(t)];
-        const float* inL = trackInputs[2 * t];
-        const float* inR = stereo ? trackInputs[2 * t + 1] : trackInputs[2 * t];
+        const float* inL = trackInputs[stereo ? 2 * t : t];
+        const float* inR = stereo ? trackInputs[2 * t + 1] : trackInputs[t];
         const double p = fx.pan;
         const double gl = fx.gain * std::sqrt(0.5 * (1.0 - p));
         const double gr = fx.gain * std::sqrt(0.5 * (1.0 + p));
@@ -347,8 +353,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             scBuf_[static_cast<size_t>(i)] = static_cast<float>(0.5 * (dryL_[static_cast<size_t>(i)] + dryR_[static_cast<size_t>(i)]));
     } else if (scSrc >= 1 && scSrc <= kNumTracks) {
         const int t = scSrc - 1;
-        const float* inL = trackInputs[2 * t];
-        const float* inR = stereo ? trackInputs[2 * t + 1] : trackInputs[2 * t];
+        const float* inL = trackInputs[stereo ? 2 * t : t];
+        const float* inR = stereo ? trackInputs[2 * t + 1] : trackInputs[t];
         for (int i = 0; i < frames; ++i)
             scBuf_[static_cast<size_t>(i)] = static_cast<float>(0.5 * (inL[i] + inR[i]));
     }

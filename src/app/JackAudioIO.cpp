@@ -258,7 +258,7 @@ int JackAudioIO::process(jack_nframes_t nframes) {
         return 0;
     }
 
-    float* in[64];
+    float* in[64] = {};
     for (size_t i = 0; i < inPorts_.size() && i < 64; ++i) {
         in[i] = static_cast<float*>(jack_port_get_buffer(inPorts_[i], nframes));
     }
