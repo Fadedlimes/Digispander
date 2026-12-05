@@ -15,6 +15,7 @@
 #include "PresetStore.h"
 #include "RegisterModules.h"
 #include "SessionJson.h"
+#include "PdCurveShape.h"
 
 using namespace expander;
 
@@ -190,6 +191,21 @@ int main() {
         Session t = SessionJson::fromVar(v);
         CHECK(t.profile.mode == DeviceMode::ST);
         CHECK(t.profile.activeChannels == 12);
+    }
+
+    // ---- PD CURVE: all 6 curves produce distinct waveforms ----
+    {
+        double b[6][64];
+        for (int t = 0; t < 6; ++t)
+            for (int i = 0; i < 64; ++i)
+                b[t][i] = pdCurveSample(t, static_cast<double>(i) / 64.0 * 2.0, 0.5);
+        for (int a = 0; a < 6; ++a)
+            for (int c = a + 1; c < 6; ++c) {
+                bool diff = false;
+                for (int i = 0; i < 64; ++i)
+                    if (std::fabs(b[a][i] - b[c][i]) > 1e-3) diff = true;
+                CHECK(diff);  // no two curves identical
+            }
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

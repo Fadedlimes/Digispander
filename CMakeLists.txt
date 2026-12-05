@@ -188,6 +188,7 @@ target_sources(expander_juce_test PRIVATE
 
 target_include_directories(expander_juce_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
 )
 
 target_link_libraries(expander_juce_test PRIVATE

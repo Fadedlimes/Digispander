@@ -11,7 +11,7 @@ PdModule::PdModule() {
     // Page A: shape + filter. Page B: ADSR + drive/fold/width/vol. No duplicate filter.
     specs_ = {{
         {"AMOUNT",  16, 0.0, 1.0, 0.5, false, WidgetHint::Dial},
-        {"CURVE",   17, 0.0, 5.0, 0.0, false, WidgetHint::PdCurve},
+        {"CURVE",    17, 0.0, 5.0, 0.0, false, WidgetHint::PdCurve, nullptr, 6},
         {"DETUNE",  18, 0.0, 1.0, 0.2, false, WidgetHint::Dial},
         {"RATIO",   19, 0.25, 8.0, 1.0, false, WidgetHint::Dial},
         {"CUTOFF",    20, 20.0, 18000.0, 4000.0, false, WidgetHint::Filter},

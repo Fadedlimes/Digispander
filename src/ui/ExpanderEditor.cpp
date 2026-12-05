@@ -9,6 +9,7 @@
 #include "MidiInputRouter.h"
 #include "ParameterMap.h"
 #include "assets/DinobyteFont.h"
+#include "PdCurveShape.h"
 #include "PresetStore.h"
 #include "granular/GranularModule.h"
 
@@ -756,28 +757,11 @@ void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type, double am
     const int n = w - 2;
     const int midY = y + h / 2;
     const double amp = h * 0.42;
-    const double eff = std::max(0.7, std::clamp(amount, 0.0, 1.0));  // always clearly visible
-    const double P = 6.283185307179586;
-    auto sampleAt = [&](double t) -> double {
-        const double p = t - std::floor(t);
-        double wp;
-        switch (type) {
-            case 0: wp = p + eff * (std::min(2.0 * p, 0.5) + 0.6666667 * std::max(p - 0.25, 0.0) - p); break;  // SAW
-            case 1: wp = p + eff * (std::min(2.0 * p, 0.5) + 2.0 * std::max(p - 0.75, 0.0) - p); break;  // SQR
-            case 2: { const double pw = 0.1 + eff * 0.8; wp = (p < pw) ? (p / pw) * 0.5 : 0.5; break; }    // PULSE
-            case 3: wp = 2.0 * p; break;                                                                       // DBL
-            case 4: wp = (p < 0.5) ? 2.0 * p : 0.0; break;                                                     // HALF
-            default: wp = 4.0 * p; break;                                                                      // RES
-        }
-        double s = -std::cos(P * wp);
-        if (type == 5) s *= std::exp(-t * 1.5);  // RES resonant decay
-        return s;
-    };
-    int prevY = midY - static_cast<int>(sampleAt(0.0) * amp);
+    int prevY = midY - static_cast<int>(pdCurveSample(type, 0.0, amount) * amp);
     for (int i = 0; i < n; ++i) {
         const double t = static_cast<double>(i) / n * 2.0;  // 2 complete cycles
         const int xx = x + 1 + i;
-        const int py = midY - static_cast<int>(sampleAt(t) * amp);
+        const int py = midY - static_cast<int>(pdCurveSample(type, t, amount) * amp);
         px(xx, py);
         if (std::abs(py - prevY) > 1) vline(xx, std::min(py, prevY), std::abs(py - prevY));
         prevY = py;
