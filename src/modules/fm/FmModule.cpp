@@ -1,4 +1,9 @@
 #include "FmModule.h"
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +29,7 @@ FmModule::FmModule() {
         {"SUS",        26, 0.0, 100.0, 70.0, false, WidgetHint::Envelope},
         {"REL",        27, 5.0, 3000.0, 400.0, false, WidgetHint::Envelope},
         {"CUTOFF",     28, 20.0, 18000.0, 8000.0, false, WidgetHint::Filter},
-        {"RESO",       29, 0.0, 20.0, 1.5, false, WidgetHint::Filter},
+        {"RESO",       29, 0.5, 8.5, 1.5, false, WidgetHint::Filter},
         {"ENVMOD",     30, 0.0, 100.0, 30.0, false, WidgetHint::Envelope},
         {"VOL",        31, -60.0, 0.0, 0.0, false, WidgetHint::Level},
     }};
@@ -88,8 +93,9 @@ void FmModule::process(const MidiEvent* evts, int n,
     const double rel = normToValue(specs_[11], norm_[11]);
     const double cutoff = 20.0 * std::pow(900.0, norm_[12]);
     const double reso = normToValue(specs_[13], norm_[13]);
+    const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
     const double envAmt = norm_[14] * 0.01;
-    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0);
+    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
 
     for (int e = 0; e < n; ++e) {
         const MidiEvent& ev = evts[e];
@@ -105,7 +111,7 @@ void FmModule::process(const MidiEvent* evts, int n,
             v.inc[2] = f * r3 / sr_;
             v.inc[3] = f * r4 / sr_;
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
-            v.res = std::clamp(reso, 0.5, 20.0);
+            v.res = std::clamp(reso, 0.5, 8.5);
             v.lp.setLowpass(sr_, v.cut, v.res); if (!sameNote) v.lp.reset();
         } else if (ev.type == MidiEvent::NoteOff || (ev.type == MidiEvent::NoteOn && ev.b == 0)) {
             for (auto& v : voices_) if (v.active && v.note == ev.a) v.active = false;

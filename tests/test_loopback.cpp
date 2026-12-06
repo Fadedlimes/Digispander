@@ -10,6 +10,8 @@
 #include "RegisterModules.h"
 #include "superwave/SuperWaveModule.h"
 #include "drum1/Drum1Module.h"
+#include "kicktom/KickTomModule.h"
+#include "snarehat/SnareHatModule.h"
 #include "vapoly/VaPolyModule.h"
 #include "fm/FmModule.h"
 #include "granular/GranularModule.h"
@@ -33,6 +35,7 @@ TEST(synth_channel_produces_audio) {
     registerBuiltinModules();
     AudioEngine engine;
     engine.prepare(48000.0, 256);
+    engine.setCcPickup(false);
     engine.setModule(15, createModule("tb303"));
 
     const int frames = 256;
@@ -59,6 +62,7 @@ TEST(synth_channel_produces_audio) {
 TEST(track_fx_applied) {
     AudioEngine engine;
     engine.prepare(48000.0, 256);
+    engine.setCcPickup(false);
     const int frames = 256;
     std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
     setStereoTrack0(in, frames, 0.25f);
@@ -81,6 +85,7 @@ TEST(track_fx_applied) {
 TEST(usb_send_toggle) {
     AudioEngine engine;
     engine.prepare(48000.0, 256);
+    engine.setCcPickup(false);
     const int frames = 256;
     std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
     setStereoTrack0(in, frames, 0.5f);
@@ -107,6 +112,7 @@ TEST(all_modules_produce_audio) {
     for (const auto& id : ids) {
         AudioEngine engine;
         engine.prepare(48000.0, frames);
+        engine.setCcPickup(false);
         engine.setModule(0, createModule(id));
 
         std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
@@ -135,6 +141,7 @@ TEST(dt1_profile_mono_8ch) {
     registerBuiltinModules();
     AudioEngine engine;
     engine.prepare(48000.0, 256);
+    engine.setCcPickup(false);
     const DeviceProfile p = DeviceProfile::forMode(DeviceMode::DT1);
     engine.setProfile(p);
     CHECK(engine.activeChannels() == 8);
@@ -205,6 +212,7 @@ TEST(midi_ring_to_engine_telemetry_and_param_mirror) {
     AudioEngine engine;
     const int frames = 256;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);  // omni
     engine.setCcBank(0);  // CC 16-31
@@ -238,6 +246,7 @@ TEST(midi_rx_filter_blocks_other_channels) {
     AudioEngine engine;
     const int frames = 256;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(2);  // only MIDI ch2
 
@@ -260,6 +269,7 @@ TEST(midi_cc_bank1_maps_70_85) {
     AudioEngine engine;
     const int frames = 256;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);
     engine.setCcBank(1);
@@ -283,6 +293,7 @@ TEST(cc_sweep_0_to_127_to_0_tracks) {
     AudioEngine engine;
     const int frames = 64;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);
     engine.setCcBank(0);  // CC 16-31
@@ -345,6 +356,7 @@ TEST(all_16_ccs_bank1_map_page_a_and_b) {
     AudioEngine engine;
     const int frames = 64;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);
     engine.setCcBank(1);  // 70-85
@@ -367,6 +379,7 @@ TEST(cc_focus_screen_trk_and_master) {
     AudioEngine engine;
     const int frames = 64;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);
     engine.setCcBank(1);
@@ -379,6 +392,9 @@ TEST(cc_focus_screen_trk_and_master) {
     std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
     std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
 
+    // Baseline SYNTH mirror (seeded from module defaults on setModule).
+    const float synthMirror0 = engine.paramMirror(0, 0);
+
     // CC 70..77 -> TRK FX slots 0..7
     for (int slot = 0; slot < 8; ++slot) {
         MidiEvent ev{};
@@ -387,7 +403,7 @@ TEST(cc_focus_screen_trk_and_master) {
         CHECK_NEAR(engine.fxMirror(slot), 100.0 / 127.0, 1e-6);
     }
     // SYNTH param mirror must NOT move in SCREEN+TRK mode
-    CHECK(engine.paramMirror(0, 0) < 0.0f);
+    CHECK_NEAR(engine.paramMirror(0, 0), synthMirror0, 1e-6);
 
     // Switch to MASTER
     engine.setActiveTab(3);
@@ -485,6 +501,7 @@ TEST(track_isolation_no_dual_trigger) {
     AudioEngine e;
     const int frames = 256;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(0, createModule("tb303"));  // only channel 1 has a module
     e.setMidiRx(0);
     std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
@@ -572,6 +589,7 @@ TEST(device_profiles_st_dn1_bounds) {
     AudioEngine e;
     const int frames = 256;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setProfile(DeviceProfile::forMode(DeviceMode::ST));
     for (int c = 0; c < 12; ++c) e.setModule(c, createModule("tb303"));
     e.setMidiRx(0);
@@ -590,6 +608,7 @@ TEST(page_flip_cc_toggles) {
     AudioEngine e;
     const int frames = 64;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(0, createModule("tb303"));
     e.setMidiRx(0);
     e.setCcFocus(1);
@@ -609,6 +628,7 @@ TEST(midi_learn_binds_arbitrary_cc) {
     AudioEngine e;
     const int frames = 64;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(0, createModule("tb303"));
     e.setMidiRx(0);
     e.setCcFocus(1);
@@ -677,6 +697,7 @@ TEST(cc_70_85_synth_trk_master) {
     AudioEngine e;
     const int frames = 64;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(0, createModule("tb303"));
     e.setMidiRx(0);
     e.setCcBank(1);
@@ -714,6 +735,7 @@ TEST(master_page_b_sidechain_slots) {
     AudioEngine e;
     const int frames = 64;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(0, createModule("tb303"));
     e.setMidiRx(0);
     e.setCcFocus(1);      // SCREEN
@@ -729,8 +751,8 @@ TEST(master_page_b_sidechain_slots) {
         e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
         CHECK_NEAR(e.masterMirror(slot), 100.0 / 127.0, 1e-6);
     }
-    // Slot 8 = SCS: value 100/127*32 ~= 25 -> a valid track/channel source.
-    CHECK(e.masterScSource() >= 0 && e.masterScSource() <= 32);
+    // Slot 8 = SCS: value 100/127*64 ~= 50 -> a valid T*/C* source (0..64).
+    CHECK(e.masterScSource() >= 0 && e.masterScSource() <= 64);
 }
 
 TEST(granular_stereo_balanced) {
@@ -784,11 +806,12 @@ TEST(superwave_stereo_width) {
 
 TEST(short_note_same_block_still_triggers) {
     registerBuiltinModules();
-    const char* mods[] = {"tb303", "vapoly", "superwave", "pd", "fm", "drum1", "granular"};
+    const char* mods[] = {"tb303", "vapoly", "superwave", "pd", "fm", "kicktom", "snarehat", "granular"};
     const int frames = 1024;
     for (const char* id : mods) {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(0, createModule(id));
         e.setMidiRx(0);
         std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
@@ -832,6 +855,7 @@ TEST(granular_cross_track_sampling) {
     AudioEngine e;
     const int frames = 512;
     e.prepare(48000.0, frames);
+    e.setCcPickup(false);
     e.setModule(1, createModule("granular"));  // channel 2
     e.setMidiRx(0);
     e.setCcBank(0);
@@ -873,7 +897,7 @@ TEST(fm_feedback_and_ratio_alter_timbre) {
 
 TEST(all_modules_lr_balanced) {
     registerBuiltinModules();
-    const char* mods[] = {"tb303", "vapoly", "superwave", "fm", "pd", "granular", "drum1"};
+    const char* mods[] = {"tb303", "vapoly", "superwave", "fm", "pd", "granular", "kicktom", "snarehat"};
     const int frames = 1024;
     for (int pass = 0; pass < 2; ++pass) {
         const double cut = pass == 0 ? 1.0 : 0.2;
@@ -909,6 +933,7 @@ TEST(trkfx_affects_synth) {
         AudioEngine e;
         const int frames = 512;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(0, createModule("tb303"));
         e.setMidiRx(0);
         e.setTrackLow(0, low);
@@ -935,6 +960,7 @@ TEST(trkfx_gui_path_silence_pan_eq_drive) {
         AudioEngine e;
         const int frames = 512;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(0, createModule("tb303"));
         e.setMidiRx(0);
         e.setFocusTrack(0);
@@ -978,6 +1004,7 @@ TEST(granular_thru_prefader_and_live) {
     {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);
@@ -992,6 +1019,7 @@ TEST(granular_thru_prefader_and_live) {
     {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);
@@ -1019,6 +1047,7 @@ TEST(granular_mutes_dry_and_live_frz) {
     {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));  // ch2 taps TRK1
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);  // SRC TRK1
@@ -1033,6 +1062,7 @@ TEST(granular_mutes_dry_and_live_frz) {
     for (double mode : {0.0, 1.0}) {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);
@@ -1052,6 +1082,7 @@ TEST(granular_smooth_and_stereo) {
     for (double pitch : {0.0, 7.0}) {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);   // SRC TRK1
@@ -1106,6 +1137,7 @@ TEST(granular_position_spray_density_responsive) {
     auto run = [&](double pos, double spray, double density, std::vector<float>* outWave) {
         AudioEngine e;
         e.prepare(48000.0, frames);
+        e.setCcPickup(false);
         e.setModule(1, createModule("granular"));
         e.setMidiRx(0);
         e.setChannelParam(1, 0, 1.0 / 17.0);
@@ -1297,11 +1329,12 @@ TEST(granular_all_16_params_verified) {
 
 TEST(stress_filter_sweeps_no_nan) {
     registerBuiltinModules();
-    const char* mods[] = {"vapoly", "superwave", "tb303", "pd", "fm", "drum1"};
+    const char* mods[] = {"vapoly", "superwave", "tb303", "pd", "fm", "kicktom", "snarehat"};
     const int frames = 256;
     for (const char* id : mods) {
         AudioEngine engine;
         engine.prepare(48000.0, frames);
+        engine.setCcPickup(false);
         engine.setModule(0, createModule(id));
         engine.setMidiRx(0);
         engine.setCcBank(0);
@@ -1342,5 +1375,196 @@ TEST(stress_filter_sweeps_no_nan) {
             std::printf("  silent module: %s peak=%g\n", id, pk);
         }
         CHECK(any);
+    }
+}
+
+TEST(subblock_noteon_offset_512_sample_accurate) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 1024;
+    e.prepare(48000.0, frames);
+    e.setCcPickup(false);
+    e.setModule(0, createModule("tb303"));  // supportsArp (disabled -> passthrough)
+    e.setMidiRx(0);
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+
+    MidiEvent on{};
+    on.type = MidiEvent::NoteOn; on.channel = 0; on.a = 60; on.b = 100; on.sampleOffset = 512;
+    MidiEvent off{};
+    off.type = MidiEvent::NoteOff; off.channel = 0; off.a = 60; off.b = 0; off.sampleOffset = 700;
+    MidiEvent evs[2] = {on, off};
+    e.render(ptrs.data(), evs, 2, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+
+    double pre = 0.0, post = 0.0;
+    for (int i = 0; i < 512; ++i) pre += std::fabs(oL[static_cast<size_t>(i)]) + std::fabs(oR[static_cast<size_t>(i)]);
+    for (int i = 512; i < frames; ++i) post += std::fabs(oL[static_cast<size_t>(i)]) + std::fabs(oR[static_cast<size_t>(i)]);
+    CHECK(pre < 1e-6);   // silent before the NoteOn sample
+    CHECK(post > 1e-3);  // audio starts cleanly at sample 512
+}
+
+TEST(compressor_exp_mapping_and_non_muting_floor) {
+    registerBuiltinModules();
+    AudioEngine e;
+    e.prepare(48000.0, 256);
+    e.setCcPickup(false);
+    e.setMasterFxParam(9, 0.5);   // C.ATK mid
+    CHECK_NEAR(e.masterAttackMs(), 0.5 * std::pow(200.0, 0.5), 1e-6);
+    e.setMasterFxParam(9, 1.0);
+    CHECK_NEAR(e.masterAttackMs(), 100.0, 1e-6);
+    e.setMasterFxParam(10, 0.5);  // C.REL mid
+    CHECK_NEAR(e.masterReleaseMs(), 15.0 * std::pow(80.0, 0.5), 1e-6);
+    e.setMasterFxParam(10, 1.0);
+    CHECK_NEAR(e.masterReleaseMs(), 1200.0, 1e-6);
+
+    Compressor c;
+    c.prepare(48000.0);
+    c.setThreshold(-40.0);
+    c.setRatio(20.0);
+    c.setAttack(0.5);
+    c.setRelease(15.0);
+    c.setMix(1.0);
+    std::vector<float> L(256, 0.5f), R(256, 0.5f);
+    c.processSidechain(L.data(), R.data(), L.data(), 256);
+    double pk = 0.0;
+    for (int i = 0; i < 256; ++i) pk = std::max(pk, static_cast<double>(std::fabs(L[static_cast<size_t>(i)])));
+    CHECK(pk > 0.01);          // non-muting floor
+    CHECK(c.gainReduction() > 50.0);
+}
+
+TEST(scs_t1_bypass_ducks_other_track) {
+    registerBuiltinModules();
+    const int frames = 512;
+    std::vector<float> t0(static_cast<size_t>(frames)), t1(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double s = std::sin(2.0 * 3.14159265 * 220.0 * i / 48000.0);
+        t0[static_cast<size_t>(i)] = static_cast<float>(0.5 * s);   // T1: loud sidechain
+        t1[static_cast<size_t>(i)] = static_cast<float>(0.1 * s);   // T2: to be ducked
+    }
+    auto run = [&](int scs) {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setCcPickup(false);
+        e.setProfile(DeviceProfile::forMode(DeviceMode::DT1));  // mono tracks
+        e.setMasterFxParam(8, scs / 64.0);  // SCS
+        e.setMasterFxParam(12, 1.0);        // comp mix
+        e.setMasterFxParam(13, 0.0);        // THR -40
+        e.setMasterFxParam(14, 1.0);        // ratio 20
+        e.setMasterFxParam(9, 0.0);         // ATK 0.5ms
+        e.setMasterFxParam(10, 0.0);        // REL 15ms
+        std::vector<float*> ptrs(32, nullptr);
+        ptrs[0] = t0.data();
+        ptrs[1] = t1.data();
+        std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+        std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+        e.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        double pk = 0.0;
+        for (int i = 0; i < frames; ++i) pk = std::max(pk, static_cast<double>(std::fabs(oL[static_cast<size_t>(i)])));
+        return pk;
+    };
+    const double mainPk = run(0);     // SCS = MAIN (T1 compressed)
+    const double bypassPk = run(33);  // SCS = T1* (T1 dry bypass, uncompressed)
+    CHECK(mainPk > 0.0);
+    CHECK(bypassPk > mainPk);  // bypassed T1 passes through louder than compressed
+}
+namespace {
+double renderChecksum(Module& m, int frames, float p0, float p1) {
+    m.prepare(48000.0, frames);
+    m.setParam(0, p0);
+    m.setParam(1, p1);
+    std::vector<float> in(static_cast<size_t>(frames), 0.0f);
+    std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
+    MidiEvent ev{};
+    ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 110;
+    m.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
+    double s = 0.0;
+    for (int i = 0; i < frames; ++i) s += std::fabs(L[static_cast<size_t>(i)]) + std::fabs(R[static_cast<size_t>(i)]);
+    return s;
+}
+}  // namespace
+
+TEST(kicktom_all_combos_audible) {
+    for (int mode = 0; mode < 4; ++mode) {
+        for (int voice = 0; voice < 3; ++voice) {
+            KickTomModule d;
+            const double sum = renderChecksum(d, 4096, mode / 3.0, voice / 2.0);
+            CHECK(sum > 1e-3);
+        }
+    }
+}
+
+TEST(snarehat_all_combos_audible) {
+    for (int mode = 0; mode < 4; ++mode) {
+        for (int voice = 0; voice < 5; ++voice) {
+            SnareHatModule d;
+            const double sum = renderChecksum(d, 4096, mode / 3.0, voice / 4.0);
+            CHECK(sum > 1e-3);
+        }
+    }
+}
+
+TEST(kicktom_formerly_dead_params_change_audio) {
+    for (int slot : {8, 9, 10, 11, 12, 13}) {
+        KickTomModule a, b;
+        auto run = [&](Module& m, double lo, double hi) {
+            m.prepare(48000.0, 4096);
+            m.setParam(0, 1.0);  // 909
+            for (int i = 0; i < 16; ++i) m.setParam(i, 0.5);
+            m.setParam(slot, lo);
+            std::vector<float> in(4096, 0.0f), L(4096, 0.0f), R(4096, 0.0f);
+            MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.a = 60; ev.b = 110;
+            m.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), 4096);
+            double s = 0.0; for (int i = 0; i < 4096; ++i) s += std::fabs(L[i]) + std::fabs(R[i]);
+            return s;
+        };
+        const double lo = run(a, 0.0, 0.0);
+        const double hi = run(b, 1.0, 1.0);
+        CHECK(std::fabs(lo - hi) > 1e-4);
+    }
+}
+
+TEST(snarehat_formerly_dead_params_change_audio) {
+    for (int slot : {8, 9, 10, 11, 12, 13}) {
+        auto run = [&](double lo, double hi) {
+            SnareHatModule m;
+            m.prepare(48000.0, 4096);
+            m.setParam(0, 0.667);  // 808
+            for (int i = 0; i < 16; ++i) m.setParam(i, 0.5);
+            m.setParam(slot, lo);
+            std::vector<float> in(4096, 0.0f), L(4096, 0.0f), R(4096, 0.0f);
+            MidiEvent ev[2];
+            ev[0].type = MidiEvent::NoteOn; ev[0].a = 60; ev[0].b = 110;
+            ev[1].type = MidiEvent::NoteOff; ev[1].a = 60; ev[1].b = 0;
+            m.process(ev, 2, in.data(), in.data(), L.data(), R.data(), 4096);
+            double s = 0.0; for (int i = 0; i < 4096; ++i) s += std::fabs(L[i]) + std::fabs(R[i]);
+            return s;
+        };
+        const double lo = run(0.0, 0.0);
+        const double hi = run(1.0, 1.0);
+        CHECK(std::fabs(lo - hi) > 1e-4);
+    }
+}
+
+TEST(kicktom_tom_body_sustained) {
+    for (int mode = 0; mode < 4; ++mode) {
+        for (int voice = 1; voice <= 2; ++voice) {
+            KickTomModule d;
+            const int frames = 4096;
+            d.prepare(48000.0, frames);
+            d.setParam(0, mode / 3.0);
+            d.setParam(1, voice / 2.0);  // 1 -> LO TOM, 2 -> HI TOM
+            std::vector<float> in(static_cast<size_t>(frames), 0.0f);
+            std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
+            MidiEvent ev{};
+            ev.type = MidiEvent::NoteOn; ev.a = 60; ev.b = 110;
+            d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
+            double ss = 0.0;
+            for (int i = 256; i < 2048; ++i) ss += L[static_cast<size_t>(i)] * L[static_cast<size_t>(i)];
+            const double rms = std::sqrt(ss / (2048 - 256));
+            CHECK(rms > 0.02);  // sustained resonant body, not just a click
+        }
     }
 }

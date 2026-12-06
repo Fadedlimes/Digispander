@@ -50,7 +50,8 @@ TEST(registry_has_builtins) {
     CHECK(ids.size() >= 3);
     CHECK(createModule("tb303") != nullptr);
     CHECK(createModule("vapoly") != nullptr);
-    CHECK(createModule("drum1") != nullptr);
+    CHECK(createModule("kicktom") != nullptr);
+    CHECK(createModule("snarehat") != nullptr);
     CHECK(createModule("nope") == nullptr);
 }
 

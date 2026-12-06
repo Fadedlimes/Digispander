@@ -40,6 +40,7 @@ file(GLOB ROSIC_SOURCES "${EXPANDER_SIMPLE303_DIR}/*.cpp")
 
 add_library(expander_core STATIC
     src/core/Arpeggiator.cpp
+    src/core/ModLfo.cpp
     src/core/Channel.cpp
     src/core/ModuleRegistry.cpp
     src/core/ModulePlugin.cpp
@@ -57,6 +58,8 @@ add_library(expander_core STATIC
     src/modules/pd/PdModule.cpp
     src/modules/granular/GranularModule.cpp
     src/modules/drum1/Drum1Module.cpp
+    src/modules/kicktom/KickTomModule.cpp
+    src/modules/snarehat/SnareHatModule.cpp
     src/modules/superwave/SuperWaveModule.cpp
     src/app/AudioEngine.cpp
     ${ROSIC_SOURCES}
@@ -95,7 +98,23 @@ target_sources(Expander PRIVATE
     src/app/MidiInputRouter.cpp
     src/app/SessionJson.cpp
     src/app/PresetStore.cpp
+    src/app/SessionRecorder.cpp
     src/ui/ExpanderEditor.cpp
+    src/ui/PixelVisualizer.cpp
+    src/ui/viz/RegisterViz.cpp
+    src/ui/viz/VizRegistry.cpp
+    src/ui/viz/GolViz.cpp
+    src/ui/viz/DustViz.cpp
+    src/ui/viz/ScanViz.cpp
+    src/ui/viz/CymaViz.cpp
+    src/ui/viz/RainViz.cpp
+    src/ui/viz/OffViz.cpp
+    src/ui/viz/TopoViz.cpp
+    src/ui/viz/TuringViz.cpp
+    src/ui/viz/MetaViz.cpp
+    src/ui/viz/XorViz.cpp
+    src/ui/viz/HyperViz.cpp
+    src/ui/viz/VoronoiViz.cpp
 )
 if(UNIX AND NOT APPLE)
     target_sources(Expander PRIVATE src/app/JackAudioIO.cpp)
@@ -159,10 +178,34 @@ add_executable(expander_tests
     tests/test_dsp.cpp
     tests/test_loopback.cpp
     tests/test_arp.cpp
+    tests/test_ringbuffer.cpp
+    tests/test_viz_taps.cpp
+    tests/test_visualizer.cpp
+    tests/test_session_defaults.cpp
+    tests/test_cc_isolation.cpp
+    tests/test_lfo.cpp
+    tests/test_calibration.cpp
+    src/ui/PixelVisualizer.cpp
+    src/ui/viz/RegisterViz.cpp
+    src/ui/viz/VizRegistry.cpp
+    src/ui/viz/GolViz.cpp
+    src/ui/viz/DustViz.cpp
+    src/ui/viz/ScanViz.cpp
+    src/ui/viz/CymaViz.cpp
+    src/ui/viz/RainViz.cpp
+    src/ui/viz/OffViz.cpp
+    src/ui/viz/TopoViz.cpp
+    src/ui/viz/TuringViz.cpp
+    src/ui/viz/MetaViz.cpp
+    src/ui/viz/XorViz.cpp
+    src/ui/viz/HyperViz.cpp
+    src/ui/viz/VoronoiViz.cpp
 )
 
 target_include_directories(expander_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/viz
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/drum1/shim
     ${EXPANDER_SIMPLE606_DIR}
     ${EXPANDER_SIMPLEX0X_DIR}
@@ -184,6 +227,7 @@ target_sources(expander_juce_test PRIVATE
     src/app/MidiInputRouter.cpp
     src/app/PresetStore.cpp
     src/app/SessionJson.cpp
+    src/app/SessionRecorder.cpp
 )
 
 target_include_directories(expander_juce_test PRIVATE

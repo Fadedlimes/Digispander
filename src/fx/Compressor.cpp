@@ -68,7 +68,8 @@ void Compressor::processSidechain(float* L, float* R, const float* sc, int frame
             gain = std::pow(env_ / thresh, -slope);
         }
         gr = std::max(gr, static_cast<float>((1.0 - gain) * 100.0));
-        const double target = gain * makeup;
+        // Non-muting safety floor: max ~-28 dB attenuation even at extremes.
+        const double target = std::max(gain * makeup, 0.04);
         const double outL = l * target;
         const double outR = r * target;
         L[i] = static_cast<float>(l * (1.0 - mix_) + outL * mix_);

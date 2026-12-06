@@ -29,6 +29,7 @@ double ratioValue(int index);
 
 double normToValue(const ParamSpec& p, double norm);
 double valueToNorm(const ParamSpec& p, double value);
+bool isLogParam(const ParamSpec& p);
 // Find param index by actual CC, honouring the bank base.
 int ccToParamIndex(const Module* m, int cc, int bank);
 

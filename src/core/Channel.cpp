@@ -24,6 +24,8 @@ void Channel::prepare(double sampleRate, int maxBlock) {
     tmpR_.assign(static_cast<size_t>(maxBlock), 0.0f);
     arpEvents_.reserve(256);
     arp_.prepare(sampleRate);
+    lfos_[0].prepare(sampleRate);
+    lfos_[1].prepare(sampleRate);
     auto mod = modulePtr();
     if (mod) {
         mod->prepare(sampleRate, maxBlock);
@@ -60,6 +62,8 @@ void Channel::reset() {
     // Silence a currently-sounding arp note so it can never stick.
     const int arpNote = arp_.currentNote();
     arp_.reset();
+    lfos_[0].reset();
+    lfos_[1].reset();
     auto mod = modulePtr();
     if (mod && arpNote >= 0) {
         MidiEvent off{};

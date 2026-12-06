@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -15,6 +18,7 @@
 #include "PresetStore.h"
 #include "RegisterModules.h"
 #include "SessionJson.h"
+#include "SessionRecorder.h"
 #include "PdCurveShape.h"
 
 using namespace expander;
@@ -37,6 +41,7 @@ int main() {
     AudioEngine engine;
     const int frames = 256;
     engine.prepare(48000.0, frames);
+    engine.setCcPickup(false);  // direct CC routing for this test
     engine.setModule(0, createModule("tb303"));
     engine.setMidiRx(0);
     engine.setCcBank(1);  // 70-85
@@ -206,6 +211,267 @@ int main() {
                     if (std::fabs(b[a][i] - b[c][i]) > 1e-3) diff = true;
                 CHECK(diff);  // no two curves identical
             }
+    }
+
+    // ---- SessionRecorder: render a synth voice to a 24-bit stereo WAV ----
+    {
+        const juce::File tmp =
+            juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("expander_rec_test_" +
+                              juce::String(static_cast<int>(std::chrono::steady_clock::now()
+                                                               .time_since_epoch()
+                                                               .count())));
+        tmp.createDirectory();
+
+        AudioEngine rec;
+        const int block = 512;
+        rec.prepare(48000.0, block);
+        rec.setModule(0, createModule("vapoly"));
+
+        std::vector<float> in(static_cast<size_t>(block) * 32, 0.0f);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i)
+            ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * block;
+        std::vector<float> oL(static_cast<size_t>(block), 0.0f),
+            oR(static_cast<size_t>(block), 0.0f);
+        std::vector<float> uL(static_cast<size_t>(block), 0.0f),
+            uR(static_cast<size_t>(block), 0.0f);
+
+        MidiEvent note{};
+        note.type = MidiEvent::NoteOn;
+        note.channel = 0;
+        note.a = 60;
+        note.b = 100;
+
+        SessionRecorder recorder(rec, tmp);
+        CHECK(recorder.start());
+        CHECK(recorder.isRecording());
+
+        const int blocks = 40;
+        for (int b = 0; b < blocks; ++b)
+            rec.render(ptrs.data(), &note, 1, oL.data(), oR.data(), uL.data(), uR.data(), block);
+
+        recorder.stop();
+        CHECK(!recorder.isRecording());
+        CHECK(recorder.droppedFrames() == 0);
+
+        const juce::File wav = recorder.lastRecordedFile();
+        CHECK(wav.existsAsFile());
+        CHECK(wav.getSize() > 0);
+
+        // Parse the 44-byte RIFF/WAVE header and the 24-bit PCM payload.
+        const int totalFrames = blocks * block;  // 20480
+        juce::MemoryBlock mb;
+        const bool loaded = wav.loadFileAsData(mb);
+        const size_t got = mb.getSize();
+        CHECK(loaded);
+        CHECK(got == static_cast<size_t>(44) + static_cast<size_t>(totalFrames) * 6);
+        if (loaded && got == static_cast<size_t>(44) + static_cast<size_t>(totalFrames) * 6) {
+            const auto* bytes = static_cast<const uint8_t*>(mb.getData());
+            auto rd32 = [&](size_t o) {
+                return static_cast<uint32_t>(bytes[o]) | (static_cast<uint32_t>(bytes[o + 1]) << 8) |
+                       (static_cast<uint32_t>(bytes[o + 2]) << 16) |
+                       (static_cast<uint32_t>(bytes[o + 3]) << 24);
+            };
+            auto rd16 = [&](size_t o) {
+                return static_cast<uint16_t>(bytes[o]) | (static_cast<uint16_t>(bytes[o + 1]) << 8);
+            };
+            CHECK(std::memcmp(bytes, "RIFF", 4) == 0);
+            CHECK(std::memcmp(bytes + 8, "WAVE", 4) == 0);
+            CHECK(std::memcmp(bytes + 12, "fmt ", 4) == 0);
+            CHECK(std::memcmp(bytes + 36, "data", 4) == 0);
+            CHECK(rd16(22) == 2);       // channels
+            CHECK(rd16(34) == 24);      // bits
+            CHECK(rd32(24) == 48000);   // sample rate
+            CHECK(rd32(40) == static_cast<uint32_t>(totalFrames) * 6);  // data bytes
+
+            float peak = 0.0f;
+            for (int i = 0; i < totalFrames; ++i) {
+                const size_t o = 44 + static_cast<size_t>(i) * 6;
+                for (int ch = 0; ch < 2; ++ch) {
+                    const size_t p = o + static_cast<size_t>(ch) * 3;
+                    int32_t v = static_cast<int32_t>(bytes[p]) |
+                                (static_cast<int32_t>(bytes[p + 1]) << 8) |
+                                (static_cast<int32_t>(bytes[p + 2]) << 16);
+                    if (v & 0x800000) v |= ~0xFFFFFF;  // sign-extend 24-bit
+                    peak = std::max(peak, std::fabs(static_cast<float>(v) / 8388608.0f));
+                }
+            }
+            CHECK(peak > 0.01f);  // real synthesized audio reached disk
+        }
+
+        tmp.deleteRecursively();
+    }
+
+    // SessionJson round-trips visualizer selection + random queue.
+    {
+        Session s;
+        s.vizId = "scan";
+        s.vizAutoQueue = true;
+        s.vizIntervalSec = 30;
+        s.vizQueue = {"gol", "cyma"};
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(t.vizId == "scan");
+        CHECK(t.vizAutoQueue);
+        CHECK(t.vizIntervalSec == 30);
+        CHECK(t.vizQueue.size() == 2);
+        if (t.vizQueue.size() == 2) {
+            CHECK(t.vizQueue[0] == "gol");
+            CHECK(t.vizQueue[1] == "cyma");
+        }
+    }
+
+    // Session sync: setters + a MIDI CC -> syncToSession -> JSON round-trip.
+    {
+        registerBuiltinModules();
+        AudioEngine e;
+        e.prepare(48000.0, 256);
+        e.setModule(0, createModule("tb303"));
+        e.setChannelParam(0, 2, 0.3);     // cutoff
+        e.setChannelArpParam(0, 4, 0.6);  // arp gate
+        e.setFocusTrack(2);
+        e.setTrackFxParam(0, 0.5);        // track 3 gain
+        e.setTrackFxParam(7, 0.25);       // track 3 pan
+        e.setMasterFxParam(9, 0.5);       // attack
+        e.setMasterFxParam(13, 0.25);     // threshold
+
+        // MIDI CC on MASTER tab (slot 8 -> masterScSource) via render.
+        e.setActiveTab(3);
+        e.setMidiRx(0);
+        e.setCcFocus(1);
+        e.setCcBank(1);
+        const int frames = 64;
+        std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+        std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i) ptrs[i] = in.data() + static_cast<size_t>(i) * frames;
+        MidiEvent cc{};
+        cc.type = MidiEvent::CC;
+        cc.channel = 0;
+        cc.a = 78;  // slot 8
+        cc.b = 64;
+        e.render(ptrs.data(), &cc, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+
+        Session s;
+        e.syncToSession(s);
+        CHECK(std::fabs(s.channelParam[0][2] - 0.3) < 1e-6);
+        CHECK(std::fabs(s.channelArp[0][4] - 0.6) < 1e-6);
+        CHECK(std::fabs(s.trackGain[2] - 1.0) < 1e-6);   // 0.5 * 2
+        CHECK(std::fabs(s.trackPan[2] - (-0.5)) < 1e-6);  // 0.25 * 2 - 1
+        CHECK(std::fabs(s.masterAttack - 0.5 * std::pow(200.0, 0.5)) < 1e-6);
+        CHECK(std::fabs(s.masterThreshold - (-30.0)) < 1e-6);  // -40 + 0.25*40
+        CHECK(s.masterScSource == 32);                          // round(64/127*64) ~ 32
+
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(std::fabs(t.channelParam[0][2] - 0.3) < 1e-6);
+        CHECK(std::fabs(t.channelArp[0][4] - 0.6) < 1e-6);
+        CHECK(std::fabs(t.trackGain[2] - 1.0) < 1e-6);
+        CHECK(std::fabs(t.trackPan[2] - (-0.5)) < 1e-6);
+        CHECK(std::fabs(t.masterThreshold - (-30.0)) < 1e-6);
+    }
+
+    // System Reset (0xFF) is dropped and never reaches the ring.
+    {
+        MidiRingBuffer ring(64);
+        MidiInputRouter router;
+        router.start(ring, "ALL");
+        router.dispatchAt(juce::MidiMessage(0xFF, 0, 0), 0.0);
+        MidiEvent out[8];
+        CHECK(ring.pop(out, 8) == 0);
+        router.stop();
+    }
+
+    // Legacy drum1 migration + reload fidelity: drum1 ch0/ch2 -> save into a
+    // NON-EXISTENT subdir -> load (migrates to kicktom/snarehat) -> apply ->
+    // prepare AFTER apply (mimics audio_->start()) -> render.
+    {
+        Session s;
+        s.reset();
+        s.channelModule[0] = "drum1";
+        s.channelModule[2] = "drum1";
+        s.channelParam[0][0] = 1.0;   // 909
+        s.channelParam[0][1] = 0.0;   // KICK -> kicktom
+        s.channelParam[0][15] = 1.0;  // VOL 0 dB
+        s.channelParam[2][0] = 0.99213;   // 909
+        s.channelParam[2][1] = 0.27559;   // SNARE -> snarehat
+        s.channelParam[2][15] = 1.0;      // VOL 0 dB
+
+        const juce::File base =
+            juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("expander_reload_" +
+                              juce::String(static_cast<int>(std::chrono::steady_clock::now()
+                                                               .time_since_epoch()
+                                                               .count())));
+        const juce::File file = base.getChildFile("deep").getChildFile("session.json");
+        CHECK(SessionJson::save(s, file));  // createDirectory() must make base/deep
+        CHECK(file.existsAsFile());
+        Session t = SessionJson::load(file);
+        CHECK(t.channelModule[0] == "kicktom");   // migrated from drum1 (KICK)
+        CHECK(t.channelModule[2] == "snarehat");  // migrated from drum1 (SNARE)
+        CHECK(std::fabs(t.channelParam[0][15] - 1.0) < 1e-6);  // VOL preserved
+
+        AudioEngine e;
+        for (int c = 0; c < kNumChannels; ++c) {
+            e.setModule(c, createModule(t.channelModule[static_cast<size_t>(c)]));
+            for (int i = 0; i < 16; ++i)
+                e.setChannelParam(c, i, t.channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)]);
+        }
+        e.prepare(48000.0, 1024);  // AFTER apply, like audio_->start()
+
+        CHECK(e.module(0) != nullptr && std::string(e.module(0)->id()) == "kicktom");
+        CHECK(std::fabs(e.paramMirror(0, 0) - 1.0f) < 1e-6f);   // kicktom MODE 909
+        CHECK(std::fabs(e.paramMirror(0, 15) - 1.0f) < 1e-6f);  // VOL preserved
+        CHECK(e.module(2) != nullptr && std::string(e.module(2)->id()) == "snarehat");
+        CHECK(std::fabs(e.paramMirror(2, 15) - 1.0f) < 1e-6f);  // VOL preserved
+
+        const int frames = 1024;
+        std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+        std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i) ptrs[i] = in.data() + static_cast<size_t>(i) * frames;
+        MidiEvent n0{};
+        n0.type = MidiEvent::NoteOn; n0.channel = 0; n0.a = 36; n0.b = 127;
+        MidiEvent n2{};
+        n2.type = MidiEvent::NoteOn; n2.channel = 2; n2.a = 38; n2.b = 127;
+        MidiEvent evs[2] = {n0, n2};
+        e.render(ptrs.data(), evs, 2, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        float peak = 0.0f;
+        for (int i = 0; i < frames; ++i)
+            peak = std::max(peak, std::max(std::fabs(oL[static_cast<size_t>(i)]), std::fabs(oR[static_cast<size_t>(i)])));
+        CHECK(peak > 0.1f);  // full-level VOL=1.0 audio, not -30 dB
+
+        base.deleteRecursively();
+    }
+
+    // UI focus + ccFocus round-trip through SessionJson.
+    {
+        Session s;
+        s.ccFocus = false;
+        s.activeTab = 3;
+        s.selectedChannel = 5;
+        s.selectedTrack = 7;
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(t.ccFocus == false);
+        CHECK(t.activeTab == 3);
+        CHECK(t.selectedChannel == 5);
+        CHECK(t.selectedTrack == 7);
+    }
+
+    // SessionJson round-trips channelLfo + lfoCcLock.
+    {
+        Session s;
+        s.reset();
+        s.channelLfo[0][0] = 0.1;
+        s.channelLfo[0][7] = 1.0;
+        s.lfoCcLock = true;
+        const juce::var v = SessionJson::toVar(s);
+        Session t = SessionJson::fromVar(v);
+        CHECK(std::fabs(t.channelLfo[0][0] - 0.1) < 1e-6);
+        CHECK(std::fabs(t.channelLfo[0][7] - 1.0) < 1e-6);
+        CHECK(t.lfoCcLock);
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

@@ -1,4 +1,9 @@
 #include "PdModule.h"
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +20,7 @@ PdModule::PdModule() {
         {"DETUNE",  18, 0.0, 1.0, 0.2, false, WidgetHint::Dial},
         {"RATIO",   19, 0.25, 8.0, 1.0, false, WidgetHint::Dial},
         {"CUTOFF",    20, 20.0, 18000.0, 4000.0, false, WidgetHint::Filter},
-        {"RESO",    21, 0.0, 20.0, 2.0, false, WidgetHint::Filter},
+        {"RESO",    21, 0.5, 8.5, 2.0, false, WidgetHint::Filter},
         {"ENVMOD",  22, 0.0, 100.0, 30.0, false, WidgetHint::Envelope},
         {"OCTAVE",  23, -2.0, 2.0, 0.0, true, WidgetHint::Bipolar},
         {"ATK",     24, 0.5, 500.0, 5.0, false, WidgetHint::Envelope},
@@ -103,6 +108,7 @@ void PdModule::process(const MidiEvent* evts, int n,
     const double ratio = normToValue(specs_[3], norm_[3]);
     const double cutoff = 20.0 * std::pow(900.0, norm_[4]);
     const double reso = normToValue(specs_[5], norm_[5]);
+    const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
     const double envAmt = norm_[6] * 0.01;
     const double octave = normToValue(specs_[7], norm_[7]);
     const double atk = normToValue(specs_[8], norm_[8]);
@@ -112,7 +118,7 @@ void PdModule::process(const MidiEvent* evts, int n,
     const double drive = 1.0 + norm_[12] * 3.0;
     const double fold = norm_[13];
     const double width = norm_[14];
-    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0);
+    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
 
     for (int e = 0; e < n; ++e) {
         const MidiEvent& ev = evts[e];
@@ -126,7 +132,7 @@ void PdModule::process(const MidiEvent* evts, int n,
             v.i1 = f / sr_;
             v.i2 = f * std::pow(2.0, detune * 0.03) / sr_;
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
-            v.res = std::clamp(reso, 0.5, 20.0);
+            v.res = std::clamp(reso, 0.5, 8.5);
             v.lp.setLowpass(sr_, v.cut, v.res); if (!sameNote) v.lp.reset();
         } else if (ev.type == MidiEvent::NoteOff || (ev.type == MidiEvent::NoteOn && ev.b == 0)) {
             for (auto& v : voices_) if (v.active && v.note == ev.a) v.active = false;
@@ -148,7 +154,7 @@ void PdModule::process(const MidiEvent* evts, int n,
             const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * 4.0), 20.0, 0.42 * sr_);
             const double k = 1.0 - std::exp(-dt / 0.020);
             v.cut += (targetF - v.cut) * k;
-            v.res += (std::clamp(reso, 0.5, 20.0) - v.res) * k;
+            v.res += (std::clamp(reso, 0.5, 8.5) - v.res) * k;
             v.lp.setLowpass(sr_, v.cut, v.res);
             v.p1 += v.i1; if (v.p1 >= 1.0) v.p1 -= 1.0;
             v.p2 += v.i2; if (v.p2 >= 1.0) v.p2 -= 1.0;

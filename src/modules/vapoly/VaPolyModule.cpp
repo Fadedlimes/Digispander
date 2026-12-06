@@ -28,7 +28,7 @@ VaPolyModule::VaPolyModule() {
         {"DETUNE",  17, 0.0, 1.0, 0.0, false, WidgetHint::Dial},
         {"SUB",     18, 0.0, 1.0, 0.0, false, WidgetHint::Dial},
         {"CUTOFF",  19, 20.0, 18000.0, 3000.0, false, WidgetHint::Filter},
-        {"RESO",    20, 0.0, 20.0, 3.0, false, WidgetHint::Filter},
+        {"RESO",    20, 0.5, 8.5, 2.0, false, WidgetHint::Filter},
         {"ENVMOD",  21, 0.0, 100.0, 40.0, false, WidgetHint::Envelope},
         {"DRIVE",   22, 0.0, 1.0, 0.0, false, WidgetHint::Drive},
         {"WIDTH",   23, 0.0, 1.0, 0.5, false, WidgetHint::Dial},
@@ -104,6 +104,7 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
     const double subLevel = norm_[2];
     const double cutoff = 20.0 * std::pow(900.0, norm_[3]);
     const double reso = normToValue(specs_[4], norm_[4]);
+    const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
     const double fAmt = norm_[5];  // ENVMOD 0..1 (scales the filter envelope; 0 = none)
     const double drive = 1.0 + norm_[6] * 4.0;
     const double width = norm_[7];
@@ -116,7 +117,7 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
     (void)glide;
     const double pan = normToValue(specs_[13], norm_[13]);
     const double spread = normToValue(specs_[14], norm_[14]);
-    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0);
+    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
 
     for (int e = 0; e < n; ++e) {
         const MidiEvent& ev = evts[e];
@@ -133,7 +134,7 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             v.i2 = f * std::pow(2.0, (spread + detuneCents) / 1200.0) / sr_;
             v.i3 = f * 0.5 / sr_;  // SUB: one octave down
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
-            v.res = std::clamp(reso, 0.5, 20.0);
+            v.res = std::clamp(reso, 0.5, 8.5);
             v.lp.setLowpass(sr_, v.cut, v.res);
             if (!sameNote) v.lp.reset();
         } else if (ev.type == MidiEvent::NoteOff || (ev.type == MidiEvent::NoteOn && ev.b == 0)) {
@@ -156,7 +157,7 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * fAmt * 4.0), 20.0, 0.42 * sr_);
             const double k = 1.0 - std::exp(-dt / 0.020);
             v.cut += (targetF - v.cut) * k;
-            v.res += (std::clamp(reso, 0.5, 20.0) - v.res) * k;
+            v.res += (std::clamp(reso, 0.5, 8.5) - v.res) * k;
             v.lp.setLowpass(sr_, v.cut, v.res);
             v.p1 += v.i1; if (v.p1 >= 1.0) v.p1 -= 1.0;
             v.p2 += v.i2; if (v.p2 >= 1.0) v.p2 -= 1.0;

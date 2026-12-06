@@ -1,4 +1,9 @@
 #include "GranularModule.h"
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +21,7 @@ GranularModule::GranularModule() {
         {"POSITION", 20, 0.0, 1.0, 0.3, false, WidgetHint::Dial},
         {"SPRAY",    21, 0.0, 1.0, 0.35, false, WidgetHint::Dial},
         {"CUTOFF",   22, 20.0, 18000.0, 10000.0, false, WidgetHint::Filter},
-        {"RESO",     23, 0.0, 20.0, 1.0, false, WidgetHint::Filter},
+        {"RESO",     23, 0.5, 8.5, 1.5, false, WidgetHint::Filter},
         // Page B slots 0..3 = ATK -> DEC -> SUS -> REL (CC 78..81), VOL in slot 7 (CC 85).
         {"ATK",      24, 0.5, 500.0, 8.0, false, WidgetHint::Envelope},
         {"DEC",      25, 5.0, 2000.0, 500.0, false, WidgetHint::Envelope},
@@ -107,9 +112,10 @@ void GranularModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts
     const double spray = norm_[5];
     const double cutoff = 20.0 * std::pow(900.0, norm_[6]);
     const double reso = normToValue(specs_[7], norm_[7]);
+    const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
     const double pitch = std::pow(2.0, normToValue(specs_[12], norm_[12]) / 12.0);  // PITCH only
     const double spread = norm_[13];
-    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0);
+    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
     const double dt = 1.0 / sr_;
     const bool thru = (mode_ == 1);
     const int RN = static_cast<int>(ringL_.size());
@@ -155,8 +161,8 @@ void GranularModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts
 
     // THRU: continuous spawn handled per-sample below
 
-    lpL_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 20.0));
-    lpR_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 20.0));
+    lpL_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 8.5));
+    lpR_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 8.5));
 
     const double atk = normToValue(specs_[8], norm_[8]);
     const double dec = normToValue(specs_[9], norm_[9]);

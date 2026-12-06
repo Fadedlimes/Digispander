@@ -1,4 +1,9 @@
 #include "SuperWaveModule.h"
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +25,7 @@ SuperWaveModule::SuperWaveModule() {
         {"DETUNE",  18, 0.0, 1.0, 0.5, false, WidgetHint::Dial},
         {"STEREO",  19, 0.0, 1.0, 0.7, false, WidgetHint::Dial},
         {"CUTOFF",  20, 20.0, 18000.0, 8000.0, false, WidgetHint::Filter},
-        {"RESO",    21, 0.0, 20.0, 1.5, false, WidgetHint::Filter},
+        {"RESO",    21, 0.5, 8.5, 1.5, false, WidgetHint::Filter},
         {"ENVMOD",  22, 0.0, 100.0, 30.0, false, WidgetHint::Envelope},
         {"DRIFT",   23, 0.0, 1.0, 0.15, false, WidgetHint::Dial},
         {"ATK",     24, 0.5, 500.0, 8.0, false, WidgetHint::Envelope},
@@ -101,6 +106,7 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
     const double stereo = norm_[3];
     const double cutoff = 20.0 * std::pow(900.0, norm_[4]);
     const double reso = normToValue(specs_[5], norm_[5]);
+    const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
     const double envAmt = norm_[6] * 0.01;
     const double drift = norm_[7];
     const double atk = normToValue(specs_[8], norm_[8]);
@@ -109,9 +115,8 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
     const double rel = normToValue(specs_[11], norm_[11]);
     const double mix = norm_[12];
     const double width = norm_[13];
-    (void)width;
     const double drive = 1.0 + norm_[14] * 3.0;
-    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0);
+    const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
 
     // Szabó nonlinear detune: subtle low, steep past ~60-90%.
     const double spreadCurve = std::pow(detune, 1.7);
@@ -140,7 +145,7 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
                 v.driftPhase = 0.0;
             }
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
-            v.res = std::clamp(reso, 0.5, 20.0);
+            v.res = std::clamp(reso, 0.5, 8.5);
             v.lp.setLowpass(sr_, v.cut, v.res); if (!sameNote) v.lp.reset();
             v.hp.setHighpass(sr_, std::clamp(f, 20.0, 0.42 * sr_), 0.707); if (!sameNote) v.hp.reset();
         } else if (ev.type == MidiEvent::NoteOff || (ev.type == MidiEvent::NoteOn && ev.b == 0)) {
@@ -186,12 +191,14 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
             l += v.hp.process(v.lp.process(vl));
             r += v.hp.process(v.lp.process(vr));
         }
-        // Symmetric L/R gain (width is applied via pan only) so the cloud stays centered.
+        // Symmetric L/R gain, then M/S stereo width (WIDTH, slot 13).
         const double norm = vol * 0.3 / std::sqrt(std::max(1.0, voiceCount_));
         l = std::tanh(l * drive) * norm;
         r = std::tanh(r * drive) * norm;
-        L[i] = static_cast<float>(l);
-        R[i] = static_cast<float>(r);
+        const double mid = 0.5 * (l + r);
+        const double side = 0.5 * (l - r) * (width * 1.6);
+        L[i] = static_cast<float>(mid + side);
+        R[i] = static_cast<float>(mid - side);
     }
 }
 

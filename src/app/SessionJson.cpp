@@ -1,5 +1,8 @@
 #include "SessionJson.h"
 
+#include "ModuleRegistry.h"
+#include "ParameterMap.h"
+
 namespace expander {
 
 namespace {
@@ -44,6 +47,10 @@ juce::var SessionJson::toVar(const Session& s) {
     juce::Array<juce::var> carps;
     for (const auto& a : s.channelArp) carps.add(arrayToVar8(a));
     obj->setProperty("channelArp", juce::var(carps));
+    juce::Array<juce::var> clfos;
+    for (const auto& l : s.channelLfo) clfos.add(arrayToVar(l));
+    obj->setProperty("channelLfo", juce::var(clfos));
+    obj->setProperty("lfoCcLock", s.lfoCcLock);
 
     juce::Array<juce::var> ccMaps;
     for (const auto& c : s.customCcMap) {
@@ -72,9 +79,11 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("delayBpm", s.delayBpm);
     obj->setProperty("delayDivision", s.delayDivision);
     obj->setProperty("delayFeedback", s.delayFeedback);
+    obj->setProperty("delayDamping", s.delayDamping);
     obj->setProperty("delayMix", s.delayMix);
     obj->setProperty("reverbSize", s.reverbSize);
     obj->setProperty("reverbDecay", s.reverbDecay);
+    obj->setProperty("reverbDamping", s.reverbDamping);
     obj->setProperty("reverbMix", s.reverbMix);
     obj->setProperty("masterThreshold", s.masterThreshold);
     obj->setProperty("masterRatio", s.masterRatio);
@@ -86,6 +95,19 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("masterScHpf", s.masterScHpf);
     obj->setProperty("masterCompMix", s.masterCompMix);
     obj->setProperty("usbSend", s.usbSend);
+    obj->setProperty("ccFocus", s.ccFocus);
+    obj->setProperty("ccPickup", s.ccPickup);
+    obj->setProperty("activeTab", s.activeTab);
+    obj->setProperty("selectedChannel", s.selectedChannel);
+    obj->setProperty("selectedTrack", s.selectedTrack);
+    obj->setProperty("vizId", juce::String(s.vizId));
+    obj->setProperty("vizAutoQueue", s.vizAutoQueue);
+    obj->setProperty("vizIntervalSec", s.vizIntervalSec);
+    {
+        juce::Array<juce::var> vq;
+        for (const auto& id : s.vizQueue) vq.add(juce::String(id));
+        obj->setProperty("vizQueue", juce::var(vq));
+    }
     obj->setProperty("audioDevice", juce::String(s.audioDevice));
     obj->setProperty("midiDevice", juce::String(s.midiDevice));
     obj->setProperty("palette", s.palette);
@@ -127,6 +149,15 @@ Session SessionJson::fromVar(const juce::var& v) {
             }
         }
     }
+    if (obj->hasProperty("channelLfo")) {
+        const auto* arr = obj->getProperty("channelLfo").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                varToArray((*arr)[i], s.channelLfo[static_cast<size_t>(i)]);
+            }
+        }
+    }
+    if (obj->hasProperty("lfoCcLock")) s.lfoCcLock = obj->getProperty("lfoCcLock");
     if (obj->hasProperty("customCcMap")) {
         const auto* arr = obj->getProperty("customCcMap").getArray();
         if (arr != nullptr) {
@@ -162,9 +193,11 @@ Session SessionJson::fromVar(const juce::var& v) {
     getD("delayBpm", s.delayBpm);
     getD("delayDivision", s.delayDivision);
     getD("delayFeedback", s.delayFeedback);
+    getD("delayDamping", s.delayDamping);
     getD("delayMix", s.delayMix);
     getD("reverbSize", s.reverbSize);
     getD("reverbDecay", s.reverbDecay);
+    getD("reverbDamping", s.reverbDamping);
     getD("reverbMix", s.reverbMix);
     getD("masterThreshold", s.masterThreshold);
     getD("masterRatio", s.masterRatio);
@@ -176,6 +209,22 @@ Session SessionJson::fromVar(const juce::var& v) {
     getD("masterScHpf", s.masterScHpf);
     getD("masterCompMix", s.masterCompMix);
     if (obj->hasProperty("usbSend")) s.usbSend = obj->getProperty("usbSend");
+    if (obj->hasProperty("ccFocus")) s.ccFocus = obj->getProperty("ccFocus");
+    if (obj->hasProperty("ccPickup")) s.ccPickup = obj->getProperty("ccPickup");
+    if (obj->hasProperty("activeTab")) s.activeTab = obj->getProperty("activeTab");
+    if (obj->hasProperty("selectedChannel")) s.selectedChannel = obj->getProperty("selectedChannel");
+    if (obj->hasProperty("selectedTrack")) s.selectedTrack = obj->getProperty("selectedTrack");
+    if (obj->hasProperty("vizId")) s.vizId = obj->getProperty("vizId").toString().toStdString();
+    if (obj->hasProperty("vizAutoQueue")) s.vizAutoQueue = obj->getProperty("vizAutoQueue");
+    if (obj->hasProperty("vizIntervalSec")) s.vizIntervalSec = obj->getProperty("vizIntervalSec");
+    if (obj->hasProperty("vizQueue")) {
+        const auto* qa = obj->getProperty("vizQueue").getArray();
+        if (qa) {
+            s.vizQueue.clear();
+            for (int i = 0; i < qa->size(); ++i)
+                s.vizQueue.push_back((*qa)[i].toString().toStdString());
+        }
+    }
     if (obj->hasProperty("audioDevice")) s.audioDevice = obj->getProperty("audioDevice").toString().toStdString();
     if (obj->hasProperty("midiDevice")) s.midiDevice = obj->getProperty("midiDevice").toString().toStdString();
     if (obj->hasProperty("palette")) s.palette = obj->getProperty("palette");
@@ -188,12 +237,29 @@ Session SessionJson::fromVar(const juce::var& v) {
                               : (m == 3) ? DeviceMode::DN1 : (m == 4) ? DeviceMode::GEN : DeviceMode::DT2;
         s.profile = DeviceProfile::forMode(dm);
     }
+    // Migrate legacy "drum1" -> kicktom/snarehat (preserve VOL slot 15).
+    for (int c = 0; c < 16; ++c) {
+        if (s.channelModule[static_cast<size_t>(c)] != "drum1") continue;
+        const int voice = choiceIndex(6, s.channelParam[static_cast<size_t>(c)][1]);
+        const bool kick = (voice == 0 || voice == 4);
+        const std::string nid = kick ? "kicktom" : "snarehat";
+        auto mod = createModule(nid);
+        s.channelModule[static_cast<size_t>(c)] = nid;
+        if (mod) {
+            const double keepVol = s.channelParam[static_cast<size_t>(c)][15];
+            for (int i = 0; i < 16; ++i)
+                s.channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
+                    valueToNorm(mod->params()[i], mod->params()[i].def);
+            s.channelParam[static_cast<size_t>(c)][15] = keepVol;
+        }
+    }
     return s;
 }
 
 bool SessionJson::save(const Session& s, const juce::File& file) {
     const juce::var v = toVar(s);
     const juce::String json = juce::JSON::toString(v, true);
+    file.getParentDirectory().createDirectory();  // fresh installs: never fail silently
     return file.replaceWithText(json);
 }
 

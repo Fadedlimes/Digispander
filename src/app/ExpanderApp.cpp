@@ -1,6 +1,8 @@
 #include "ExpanderApp.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <thread>
 
@@ -51,6 +53,11 @@ void ExpanderApp::applySession() {
                                            [static_cast<size_t>(i)]);
         }
         for (int i = 0; i < 16; ++i) {
+            engine_.setChannelLfoParam(c, i,
+                                       session_.channelLfo[static_cast<size_t>(c)]
+                                           [static_cast<size_t>(i)]);
+        }
+        for (int i = 0; i < 16; ++i) {
             const int cc = session_.customCcMap[static_cast<size_t>(c)][static_cast<size_t>(i)];
             if (cc >= 0) engine_.setSlotCc(c, i, cc);
         }
@@ -61,22 +68,30 @@ void ExpanderApp::applySession() {
     }
 
     for (int t = 0; t < kNumTracks; ++t) {
-        engine_.setTrackGain(t, session_.trackGain[static_cast<size_t>(t)]);
-        engine_.setTrackPan(t, session_.trackPan[static_cast<size_t>(t)]);
-        engine_.setTrackLow(t, session_.trackLow[static_cast<size_t>(t)]);
-        engine_.setTrackMid(t, session_.trackMid[static_cast<size_t>(t)]);
-        engine_.setTrackHigh(t, session_.trackHigh[static_cast<size_t>(t)]);
-        engine_.setTrackDrive(t, session_.trackDrive[static_cast<size_t>(t)]);
-        engine_.setTrackSendDelay(t, session_.trackSendDelay[static_cast<size_t>(t)]);
-        engine_.setTrackSendReverb(t, session_.trackSendReverb[static_cast<size_t>(t)]);
+        // setTrackFxParam seeds both the DSP and the per-track mirror (trackMirror_).
+        engine_.setFocusTrack(t);
+        const double tv[8] = {
+            session_.trackGain[static_cast<size_t>(t)] / 2.0,
+            (session_.trackLow[static_cast<size_t>(t)] + 24.0) / 48.0,
+            (session_.trackMid[static_cast<size_t>(t)] + 24.0) / 48.0,
+            (session_.trackHigh[static_cast<size_t>(t)] + 24.0) / 48.0,
+            session_.trackDrive[static_cast<size_t>(t)],
+            session_.trackSendDelay[static_cast<size_t>(t)],
+            session_.trackSendReverb[static_cast<size_t>(t)],
+            (session_.trackPan[static_cast<size_t>(t)] + 1.0) / 2.0,
+        };
+        for (int slot = 0; slot < 8; ++slot) engine_.setTrackFxParam(slot, tv[slot]);
     }
+    engine_.setFocusTrack(0);
 
     engine_.setDelayTempo(session_.delayBpm);
     engine_.setDelayDivision(session_.delayDivision);
     engine_.setDelayFeedback(session_.delayFeedback);
+    engine_.setDelayDamping(session_.delayDamping);
     engine_.setDelayMix(session_.delayMix);
     engine_.setReverbSize(session_.reverbSize);
     engine_.setReverbDecay(session_.reverbDecay);
+    engine_.setReverbDamping(session_.reverbDamping);
     engine_.setReverbMix(session_.reverbMix);
     engine_.setMasterThreshold(session_.masterThreshold);
     engine_.setMasterRatio(session_.masterRatio);
@@ -87,13 +102,39 @@ void ExpanderApp::applySession() {
     engine_.setMasterScSource(session_.masterScSource);
     engine_.setMasterScHpf(session_.masterScHpf);
     engine_.setMasterCompMix(session_.masterCompMix);
+    // Seed masterMirror_ so the MASTER tab knobs reflect the loaded session.
+    {
+        const double mv[16] = {
+            session_.delayDivision / 2.0,
+            session_.delayFeedback / 0.95,
+            session_.delayMix,
+            session_.reverbSize,
+            session_.reverbMix,
+            session_.delayDamping,
+            session_.reverbDecay,
+            session_.reverbDamping,
+            session_.masterScSource / 64.0,
+            std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0),
+            std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0),
+            session_.masterScHpf / 2000.0,
+            session_.masterCompMix,
+            (session_.masterThreshold + 40.0) / 40.0,
+            (session_.masterRatio - 1.0) / 19.0,
+            (session_.masterGain + 24.0) / 48.0,
+        };
+        for (int slot = 0; slot < 16; ++slot) engine_.setMasterFxParam(slot, mv[slot]);
+    }
     engine_.setUsbSend(session_.usbSend);
     engine_.setCcBank(session_.ccBank);
+    engine_.setLfoCcLock(session_.lfoCcLock);
 }
 
 void ExpanderApp::initialise(const juce::String& commandLine) {
     (void)commandLine;
     g_instance = this;
+
+    // Recorder owns no audio hardware; it only drains the engine's ring buffer.
+    recorder_ = std::make_unique<SessionRecorder>(engine_);
 
     // --midi-log: enable verbose MIDI tracing (JUCE exposes argv via getCommandLineParameters).
     const juce::String params = getCommandLineParameters();
@@ -127,7 +168,8 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
     }
     if (!audio_) audio_ = std::make_unique<JuceAudioIO>();
 
-    editor_ = std::make_unique<ExpanderEditor>(engine_, session_, midi_, *audio_, midiIn_);
+    editor_ = std::make_unique<ExpanderEditor>(engine_, session_, midi_, *audio_, midiIn_,
+                                               *recorder_);
 
     // Debug/screenshot flags: --shot-tab=N --shot-page=N --shot-masterpage=N
     //   --shot-channel=N --shot-module=id --shot-exit-ms=N
@@ -198,7 +240,8 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
     ExpanderEditor* editorRaw = editor_.get();
     mainWindow_->setContentOwned(editor_.release(), true);
     mainWindow_->setResizable(true, true);
-    mainWindow_->getConstrainer()->setFixedAspectRatio(320.0 / 240.0);
+    mainWindow_->getConstrainer()->setFixedAspectRatio(
+        static_cast<double>(ExpanderEditor::kVW) / ExpanderEditor::kVH);
     mainWindow_->centreWithSize(mainWindow_->getWidth(), mainWindow_->getHeight());
     if (shotMode) mainWindow_->setTopLeftPosition(0, 0);
     mainWindow_->setVisible(true);
@@ -252,8 +295,12 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
 }
 
 void ExpanderApp::shutdown() {
+    // Finalize any in-progress recording before the engine/audio backend go away.
+    if (recorder_) recorder_->stop();
     midiIn_.stop();
     if (audio_) audio_->stop();
+    // Export every live parameter (mouse + MIDI CC, all tabs) into the session.
+    engine_.syncToSession(session_);
     SessionJson::save(session_, sessionFile());
     mainWindow_.reset();
     editor_.reset();

@@ -35,13 +35,21 @@ int choiceQuantize(const std::string& name, double norm) {
     return choiceIndex(choiceCount(name), norm);
 }
 
+bool isLogParam(const ParamSpec& p) {
+    return p.min > 0.0 && (p.max / p.min) >= 10.0 &&
+           (p.hint == WidgetHint::Filter || p.hint == WidgetHint::Envelope);
+}
+
 double normToValue(const ParamSpec& p, double norm) {
     norm = std::clamp(norm, 0.0, 1.0);
+    if (isLogParam(p)) return p.min * std::pow(p.max / p.min, norm);
     return p.min + (p.max - p.min) * norm;
 }
 
 double valueToNorm(const ParamSpec& p, double value) {
     if (p.max == p.min) return 0.0;
+    if (isLogParam(p))
+        return std::clamp(std::log(std::max(value, p.min) / p.min) / std::log(p.max / p.min), 0.0, 1.0);
     return std::clamp((value - p.min) / (p.max - p.min), 0.0, 1.0);
 }
 

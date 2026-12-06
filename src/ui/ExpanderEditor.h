@@ -10,16 +10,26 @@
 #include "MidiInputRouter.h"
 #include "MidiRingBuffer.h"
 #include "Module.h"
+#include "PixelVisualizer.h"
 
 namespace expander {
+
+class SessionRecorder;
 
 // Minimal 1-bit monochrome pixel-art prototype UI. Integer-scaled crisp canvas,
 // dark background + single foreground colour with inverted highlight bars.
 class ExpanderEditor : public juce::Component,
                        private juce::Timer {
 public:
+    // Virtual canvas geometry.  kMainH is the original 360px UI; kVH adds the
+    // utility strip (y=360..375) and the Visualizer Dock stage (y=376..455).
+    // Everything in y=0..kMainH-1 keeps its old coordinates.
+    static constexpr int kVW = 480;
+    static constexpr int kMainH = 360;
+    static constexpr int kVH = 456;
+
     ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBuffer& midi,
-                   AudioBackend& audio, MidiInputRouter& midiIn);
+                   AudioBackend& audio, MidiInputRouter& midiIn, SessionRecorder& recorder);
     ~ExpanderEditor() override;
 
     void paint(juce::Graphics& g) override;
@@ -56,12 +66,14 @@ private:
     void clearBox(int x, int y, int w, int h);
     void icon(int x, int y, const unsigned char* data);
     void text(int x, int y, const juce::String& s, int scale = 1);
+    void textInv(int x, int y, const juce::String& s, int scale = 1);  // dark cutout on filled box
     void present(juce::Graphics& g);
 
     // Reactive widgets.
     void drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex);
     void drawPdCurve(int x, int y, int w, int h, int type, double amount);
     void drawChoiceLabel(int x, int y, int w, int h, const juce::String& label);
+    void drawLfoWave(int x, int y, int w, int h, int wave);
     juce::String choiceLabel(const ParamSpec& ps, float v) const;
     juce::String valueReadout(const ParamSpec& ps, float v) const;
 
@@ -74,9 +86,12 @@ private:
     std::vector<Hit> hits_;
     void addHit(int x, int y, int w, int h, int action, int arg);
     void handleHit(int action, int arg);
+    void writeDragToSession(int kind, int slot, float v);
     int pageCount() const;   // 3 when the channel module supports the arpeggiator, else 2
     void cyclePage(int dir);
     void drawPresetBrowser();
+    void drawVizModal();
+    void drawOptModal();
     void openPresetBrowser();
     void closePresetBrowser();
     void drawIoModal();
@@ -97,14 +112,19 @@ private:
     MidiRingBuffer& midi_;
     AudioBackend& audio_;
     MidiInputRouter& midiIn_;
+    SessionRecorder& recorder_;
+    PixelVisualizer viz_;
 
-    static constexpr int kVW = 480;
-    static constexpr int kVH = 360;
     std::vector<bool> fb_;
-    juce::Image img_;  // pre-allocated 320x240 RGB, reused every frame
+    juce::Image img_;  // pre-allocated 480x456 RGB, reused every frame
     int scale_ = 2;
-    int destW_ = 960, destH_ = 720;  // largest centered 4:3 rect inside bounds
+    int destW_ = 960, destH_ = 912;  // largest centered rect matching kVW:kVH
     int ox_ = 0, oy_ = 0;
+
+    // Recorder strip UI state.
+    int recTick_ = 0;            // 30Hz tick counter for blink
+    bool wasRecording_ = false;  // previous isRecording() for edge detect
+    int recFeedback_ = 0;        // countdown (ticks) for "SAVED ..." feedback
 
     // UI state
     int selectedChannel_ = 0;
@@ -132,6 +152,27 @@ private:
     int hotkeyCountdown_ = 0;
     // Auto-switch SYNTH page when a Page A/B CC lands on the shown channel.
     unsigned int lastSynthCcSeq_ = 0;
+    unsigned int lastMasterCcSeq_ = 0;
+
+    // Per-channel TRACKS "NOTE" flash (independent across channels).
+    uint32_t lastChNote_[16]{};
+    float chNoteFlash_[16]{};
+
+    // [VIZ] browser modal.
+    bool vizModal_ = false;
+    int vizCursor_ = 0;
+
+    // [OPT] options modal + LFO tab.
+    bool optModal_ = false;
+    int optCursor_ = 0;
+    int lfoPage_ = 0;
+    uint32_t lastLfoCcSeq_ = 0;
+
+    // Pickup-blocked feedback.
+    uint32_t lastPickupBlocked_ = 0;
+    int pkpWait_ = 0;
+    uint32_t lastLfoLockBlocked_ = 0;
+    int lfoLockToast_ = 0;
 
     // Preset browser overlay.
     bool presetBrowser_ = false;
@@ -161,8 +202,25 @@ private:
     enum HitAction {
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
-        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_DEVICE, H_MAP
+        H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_DEVICE, H_MAP,
+        H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
+        H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
+        H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO
     };
+
+    // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 TRK FX,5 MASTER) -> engine activeTab
+    // (0 SYNTH,1 ARP,2 TRK FX,3 MASTER,4 LFO).
+    static int uiTabToEngineTab(int uiTab) {
+        switch (uiTab) {
+            case 0: return 0;  // TRACKS -> SYNTH
+            case 1: return 0;  // SYNTH
+            case 2: return 1;  // ARP
+            case 3: return 4;  // LFO
+            case 4: return 2;  // TRK FX
+            case 5: return 3;  // MASTER
+            default: return 0;
+        }
+    }
 };
 
 }  // namespace expander

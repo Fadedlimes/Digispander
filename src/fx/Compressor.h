@@ -17,6 +17,8 @@ public:
     void processSidechain(float* L, float* R, const float* sc, int frames);
     void reset();
     float gainReduction() const { return gr_; }
+    double attack() const { return attack_; }
+    double release() const { return release_; }
 
 private:
     double sr_ = 48000.0;

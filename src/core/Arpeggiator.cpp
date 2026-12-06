@@ -14,7 +14,7 @@ constexpr double kRateBeats[8] = {4.0, 2.0, 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0
 }  // namespace
 
 void Arpeggiator::prepare(double sampleRate) {
-    sr_ = sampleRate;
+    sr_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     reset();
 }
 
@@ -29,6 +29,7 @@ void Arpeggiator::reset() {
 
 void Arpeggiator::setParam(int index, double norm) {
     norm = std::clamp(norm, 0.0, 1.0);
+    const ArpMode oldMode = arpMode_;
     switch (index) {
         case 0: arpMode_ = static_cast<ArpMode>(std::min(2, static_cast<int>(norm * 3.0))); break;
         case 1: dir_ = static_cast<ArpDir>(std::min(5, static_cast<int>(norm * 6.0))); break;
@@ -39,6 +40,42 @@ void Arpeggiator::setParam(int index, double norm) {
         case 6: velMode_ = static_cast<ArpVel>(std::min(2, static_cast<int>(norm * 3.0))); break;
         case 7: bpmInternal_ = 40.0 + norm * 200.0; break;
         default: break;
+    }
+    // HOLD -> ON/OFF: drop the latched group and tail the sounding note so it
+    // can never stick. The NoteOff is emitted at offset 0 on the next process().
+    if (oldMode == HOLD && arpMode_ != HOLD) {
+        for (auto& l : latch_) l = false;
+        rebuildActive();  // ON rebuilds from held_; OFF yields an empty pool
+        if (arpNote_ >= 0) {
+            pendingNoteOff_ = true;
+            pendingOffNote_ = arpNote_;
+            arpNote_ = -1;
+        }
+        phase_ = 0.0;
+        step_ = 0;
+    }
+    // ON/HOLD -> OFF: remember the currently held keys so a later OFF->ON can
+    // release them cleanly (they were only in held_/latch_ while enabled).
+    if (oldMode != OFF && arpMode_ == OFF) {
+        for (int n = 0; n < 128; ++n) {
+            passthroughHeld_[n] = held_[n];
+            passthroughVel_[n] = vel_[n];
+        }
+    }
+    // OFF -> ON/HOLD: release sustained passthrough notes on the synth (NoteOff at
+    // offset 0 next block) and hand them to the arp so it takes over immediately.
+    if (oldMode == OFF && arpMode_ != OFF) {
+        pendingOffCount_ = 0;
+        for (int n = 0; n < 128; ++n) {
+            if (!passthroughHeld_[n]) continue;
+            if (pendingOffCount_ < 16) pendingOffNotes_[pendingOffCount_++] = n;
+            held_[n] = true;
+            vel_[n] = passthroughVel_[n];
+            if (arpMode_ == HOLD) latch_[n] = true;
+        }
+        rebuildActive();
+        phase_ = 0.0;
+        step_ = 0;
     }
 }
 
@@ -90,36 +127,55 @@ void Arpeggiator::rebuildActive() {
     // Build the step sequence (fixed capacity 64 = kMaxNotes * 4 octaves).
     seqLen_ = 0;
     if (dir_ == RAND) { seqLen_ = 0; return; }
-    auto pushUp = [&](int oct) { for (int i = 0; i < numNotes_; ++i) seq_[seqLen_++] = notes_[i] + 12 * oct; };
-    auto pushDown = [&](int oct) { for (int i = numNotes_ - 1; i >= 0; --i) seq_[seqLen_++] = notes_[i] + 12 * oct; };
+    constexpr int kSeqCap = kMaxNotes * 4;
+    auto pushNote = [&](int note, int oct) {
+        if (seqLen_ >= kSeqCap || note < 0 || note >= 128) return;
+        seq_[seqLen_] = note + 12 * oct;
+        seqVel_[seqLen_] = static_cast<uint8_t>(std::clamp(vel_[note], 0, 127));
+        ++seqLen_;
+    };
     const int octs = octaves_ + 1;
     switch (dir_) {
-        case UP:   for (int o = 0; o < octs; ++o) pushUp(o); break;
-        case DOWN: for (int o = 0; o < octs; ++o) pushDown(o); break;
-        case ORDER: for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) seq_[seqLen_++] = order_[i] + 12 * o; break;
+        case UP:   for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(notes_[i], o); break;
+        case DOWN: for (int o = 0; o < octs; ++o) for (int i = numNotes_ - 1; i >= 0; --i) pushNote(notes_[i], o); break;
+        case ORDER:
+            for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(order_[i], o);
+            break;
         case UPDN:
-            for (int o = 0; o < octs; ++o) pushUp(o);
-            for (int o = octs - 1; o >= 0; --o) for (int i = numNotes_ - 2; i >= 0; --i) seq_[seqLen_++] = notes_[i] + 12 * o;
+            for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(notes_[i], o);
+            for (int o = octs - 1; o >= 0; --o) for (int i = numNotes_ - 2; i >= 0; --i) pushNote(notes_[i], o);
             break;
         case DNUP:
-            for (int o = 0; o < octs; ++o) pushDown(o);
-            for (int o = octs - 1; o >= 0; --o) for (int i = 1; i < numNotes_; ++i) seq_[seqLen_++] = notes_[i] + 12 * o;
+            for (int o = 0; o < octs; ++o) for (int i = numNotes_ - 1; i >= 0; --i) pushNote(notes_[i], o);
+            for (int o = octs - 1; o >= 0; --o) for (int i = 1; i < numNotes_; ++i) pushNote(notes_[i], o);
             break;
         default: break;
     }
-    if (seqLen_ <= 0 && numNotes_ > 0) { seq_[0] = notes_[0]; seqLen_ = 1; }
+    if (seqLen_ <= 0 && numNotes_ > 0) pushNote(notes_[0], 0);
 }
 
-int Arpeggiator::pickNote(int step) const {
-    if (numNotes_ <= 0) return -1;
+int Arpeggiator::pickNote(int step, uint8_t& velOut) const {
+    if (numNotes_ <= 0) { velOut = 0; return -1; }
     if (dir_ == RAND) {
         rng_ = rng_ * 1664525u + 1013904223u;
         const int idx = (rng_ >> 8) % numNotes_;
         rng_ = rng_ * 1664525u + 1013904223u;
         const int oct = (rng_ >> 8) % (octaves_ + 1);
-        return notes_[idx] + 12 * oct;
+        velOut = static_cast<uint8_t>(std::clamp(vel_[notes_[idx]], 0, 127));
+        return std::clamp(notes_[idx] + 12 * oct, 0, 127);
     }
-    return seq_[step % seqLen_];
+    // Guard: seqLen_ can be stale/0 when dir_ was changed (e.g. RAND->UP) on the
+    // UI thread without a rebuild yet -- `step % seqLen_` would be a SIGFPE.
+    if (seqLen_ <= 0) {
+        velOut = static_cast<uint8_t>(std::clamp(vel_[notes_[0]], 0, 127));
+        return std::clamp(notes_[0], 0, 127);
+    }
+    int s = step % seqLen_;
+    if (s < 0) s += seqLen_;
+    int note = seq_[s];
+    if (note < 0 || note > 127) { note = notes_[0]; velOut = static_cast<uint8_t>(std::clamp(vel_[notes_[0]], 0, 127)); }
+    else velOut = seqVel_[s];
+    return std::clamp(note, 0, 127);
 }
 
 double Arpeggiator::stepBeats() const {
@@ -143,26 +199,46 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
     const double nowSeconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     const uint32_t rseq = g_midiClock.resetSeq.load(std::memory_order_relaxed);
-    if (rseq != lastResetSeq_) { lastResetSeq_ = rseq; phase_ = 0.0; step_ = 0; }
+    if (rseq != lastResetSeq_) {
+        lastResetSeq_ = rseq;
+        phase_ = 0.0;
+        step_ = 0;
+        if (arpNote_ >= 0) { pendingNoteOff_ = true; pendingOffNote_ = arpNote_; arpNote_ = -1; }
+    }
 
     int count = 0;
+
+    // Deferred NoteOff (HOLD exit / clock stop) emitted at offset 0.
+    if (pendingNoteOff_) {
+        count = emit(out, outCap, count, MidiEvent::NoteOff, pendingOffNote_, 0, 0);
+        pendingNoteOff_ = false;
+        pendingOffNote_ = -1;
+    }
+    // Deferred passthrough NoteOffs (OFF->ON/HOLD) at offset 0.
+    for (int k = 0; k < pendingOffCount_; ++k)
+        count = emit(out, outCap, count, MidiEvent::NoteOff, pendingOffNotes_[k], 0, 0);
+    pendingOffCount_ = 0;
 
     if (!enabled()) {
         // Clean tail: silence any arp note before passing MIDI straight through.
         if (wasEnabled_ && arpNote_ >= 0) { count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, 0); arpNote_ = -1; }
         wasEnabled_ = false;
-        for (int i = 0; i < n; ++i) count = emit(out, outCap, count, in[i].type, in[i].a, in[i].b, in[i].sampleOffset);
+        for (int i = 0; i < n; ++i) {
+            const MidiEvent& e = in[i];
+            if (e.a >= 0 && e.a < 128) {
+                if (e.type == MidiEvent::NoteOn && e.b > 0) {
+                    passthroughHeld_[e.a] = true;
+                    passthroughVel_[e.a] = e.b;
+                } else if (e.type == MidiEvent::NoteOff ||
+                           (e.type == MidiEvent::NoteOn && e.b == 0)) {
+                    passthroughHeld_[e.a] = false;
+                }
+            }
+            count = emit(out, outCap, count, e.type, e.a, e.b, e.sampleOffset);
+        }
         return count;
     }
     wasEnabled_ = true;
-
-    // Capture held keys; pass non-note events (CC/pitch/aftertouch) through.
-    for (int i = 0; i < n; ++i) {
-        const MidiEvent& e = in[i];
-        if (e.type == MidiEvent::NoteOn && e.b > 0) onNoteOn(e.a, e.b);
-        else if (e.type == MidiEvent::NoteOff || (e.type == MidiEvent::NoteOn && e.b == 0)) onNoteOff(e.a);
-        else if (e.type != MidiEvent::NoteOn) count = emit(out, outCap, count, e.type, e.a, e.b, e.sampleOffset);
-    }
 
     // Effective tempo: external MIDI Clock when flowing, else internal BPM.
     const bool clkActive = g_midiClock.isActive(nowSeconds);
@@ -171,21 +247,61 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
     bpm = std::clamp(bpm, 40.0, 240.0);
     const double stepDur = (60.0 / bpm) * stepBeats();
 
-    if (numNotes_ > 0 && arpNote_ < 0 && phase_ < gate_) {
-        arpNote_ = pickNote(step_);
-        if (arpNote_ >= 0) {
-            int vel = 100;
-            if (velMode_ == KEY) { vel = vel_[arpNote_ & 127]; if (vel <= 0) vel = 100; }
-            else if (velMode_ == ACC) vel = (step_ % 4 == 0) ? 127 : 100;
-            count = emit(out, outCap, count, MidiEvent::NoteOn, arpNote_, vel, 0);
-        }
+    // Local, sampleOffset-sorted copy of the input (stack, no heap).
+    MidiEvent ev[256];
+    int nn = std::min(n, 256);
+    for (int k = 0; k < nn; ++k) ev[k] = in[k];
+    for (int a = 1; a < nn; ++a) {
+        const MidiEvent key = ev[a];
+        int b = a - 1;
+        while (b >= 0 && ev[b].sampleOffset > key.sampleOffset) { ev[b + 1] = ev[b]; --b; }
+        ev[b + 1] = key;
     }
 
+    int evt = 0;
     for (int i = 0; i < frames; ++i) {
+        bool freshChord = false;
+        while (evt < nn && ev[evt].sampleOffset == i) {
+            const MidiEvent& e = ev[evt];
+            if (e.type == MidiEvent::NoteOn && e.b > 0) {
+                const int before = numNotes_;
+                onNoteOn(e.a, e.b);
+                if (before == 0 && numNotes_ > 0) freshChord = true;
+            } else if (e.type == MidiEvent::NoteOff || (e.type == MidiEvent::NoteOn && e.b == 0)) {
+                const int before = numNotes_;
+                onNoteOff(e.a);
+                // Pool emptied (e.g. 15/16 -> 16/16 release): tail the arp note
+                // NOW at this sample so a same-block new trig starts cleanly.
+                if (before > 0 && numNotes_ == 0 && arpNote_ >= 0) {
+                    count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i);
+                    arpNote_ = -1;
+                }
+            } else {
+                count = emit(out, outCap, count, e.type, e.a, e.b, 0);
+            }
+            ++evt;
+        }
+
+        // Fresh chord/trig arriving: start step 1 sample-accurately with full gate.
+        if (freshChord && arpNote_ < 0) { phase_ = 0.0; step_ = 0; }
+
         if (numNotes_ <= 0) {
             if (arpNote_ >= 0) { count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i); arpNote_ = -1; }
             continue;
         }
+
+        if (arpNote_ < 0 && phase_ < gate_) {
+            uint8_t v = 0;
+            const int note = pickNote(step_, v);
+            if (note >= 0) {
+                arpNote_ = note;
+                const int vel = (velMode_ == FIX) ? 100
+                                : (velMode_ == ACC) ? ((step_ % 4 == 0) ? 127 : 100)
+                                : (v > 0 ? v : 100);
+                count = emit(out, outCap, count, MidiEvent::NoteOn, arpNote_, vel, i);
+            }
+        }
+
         const double factor = (step_ % 2 == 0) ? (2.0 * swing_) : (2.0 * (1.0 - swing_));
         phase_ += dt / (stepDur * factor);
         if (phase_ >= 1.0) {
@@ -193,11 +309,13 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
             if (arpNote_ >= 0) { count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i); arpNote_ = -1; }
             ++step_;
             if (dir_ != RAND && seqLen_ > 0) step_ %= seqLen_;
-            arpNote_ = pickNote(step_);
-            if (arpNote_ >= 0) {
-                int vel = 100;
-                if (velMode_ == KEY) { vel = vel_[arpNote_ & 127]; if (vel <= 0) vel = 100; }
-                else if (velMode_ == ACC) vel = (step_ % 4 == 0) ? 127 : 100;
+            uint8_t v = 0;
+            const int note = pickNote(step_, v);
+            if (note >= 0) {
+                arpNote_ = note;
+                const int vel = (velMode_ == FIX) ? 100
+                                : (velMode_ == ACC) ? ((step_ % 4 == 0) ? 127 : 100)
+                                : (v > 0 ? v : 100);
                 count = emit(out, outCap, count, MidiEvent::NoteOn, arpNote_, vel, i);
             }
         } else if (arpNote_ >= 0 && phase_ >= gate_) {
@@ -205,6 +323,9 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
             arpNote_ = -1;
         }
     }
+
+    // Pass through any remaining events (offset beyond the block) at the last sample.
+    while (evt < nn) { count = emit(out, outCap, count, ev[evt].type, ev[evt].a, ev[evt].b, frames - 1); ++evt; }
 
     // Safety: never leave a dangling arp note at the end of a fully-decayed block.
     if (numNotes_ <= 0 && arpNote_ >= 0) { count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, frames - 1); arpNote_ = -1; }

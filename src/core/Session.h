@@ -2,6 +2,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "DeviceProfile.h"
 
@@ -14,6 +15,8 @@ struct Session {
     std::array<std::string, kNumChannels> channelModule;
     std::array<std::array<double, 16>, kNumChannels> channelParam{};
     std::array<std::array<double, 8>, kNumChannels> channelArp{};  // Page-C arpeggiator
+    std::array<std::array<double, 16>, kNumChannels> channelLfo{};  // dual per-channel LFO
+    bool lfoCcLock = false;
     std::array<std::array<int, 16>, kNumChannels> customCcMap{};  // MIDI-learn CC per slot (-1 = default)
     std::array<double, kNumChannels> channelGain{};
     std::array<double, kNumChannels> channelPan{};
@@ -32,9 +35,11 @@ struct Session {
     double delayBpm = 120.0;
     double delayDivision = 0.5;
     double delayFeedback = 0.35;
+    double delayDamping = 0.4;
     double delayMix = 0.3;
     double reverbSize = 0.75;
     double reverbDecay = 0.75;
+    double reverbDamping = 0.4;
     double reverbMix = 0.25;
     double masterThreshold = -18.0;
     double masterRatio = 4.0;
@@ -42,15 +47,26 @@ struct Session {
     double masterRelease = 100.0;
     double masterMakeup = 0.0;
     double masterGain = 0.0;
-    int masterScSource = 0;      // 0=MAIN, 1..16=TRK, 17..32=CH
+    int masterScSource = 0;      // 0=MAIN,1..16=TRK,17..32=CH,33..48=T*,49..64=C*
     double masterScHpf = 0.0;    // Hz
     double masterCompMix = 1.0;
     bool usbSend = true;
+    bool ccFocus = true;         // true = CC:SCRN (follow tab), false = CC:SYNT
+    bool ccPickup = false;       // false = direct jump (default), true = soft-takeover
+    int activeTab = 0;           // 0 TRACKS,1 SYNTH,2 ARP,3 TRK FX,4 MASTER
+    int selectedChannel = 0;     // 0..15
+    int selectedTrack = 0;       // 0..15
     std::string audioDevice;   // empty = default; JuceAudioIO output device name
     std::string midiDevice;    // empty = AUTO (Digitakt); "ALL" or a device identifier
     int palette = 0;           // 0..15 presets, 16 = CUSTOM
     std::string customBg = "#0A0E14";
     std::string customFg = "#73D0FF";
+
+    // Visualizer selection + random queue.
+    std::string vizId = "gol";
+    bool vizAutoQueue = false;
+    int vizIntervalSec = 15;
+    std::vector<std::string> vizQueue;
 
     void reset();
 };

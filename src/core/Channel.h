@@ -5,6 +5,7 @@
 
 #include "Module.h"
 #include "Arpeggiator.h"
+#include "ModLfo.h"
 
 namespace expander {
 
@@ -21,6 +22,8 @@ public:
     void setParam(int index, double norm);
     void setArpParam(int index, double norm) { arp_.setParam(index, norm); }
     Arpeggiator& arp() { return arp_; }
+    ModLfo& lfos(int i) { return lfos_[static_cast<size_t>(i)]; }
+    const ModLfo& lfos(int i) const { return lfos_[static_cast<size_t>(i)]; }
     // Run the arpeggiator over this channel's events; returns the generated event count.
     int arpProcess(const MidiEvent* evts, int n, MidiEvent* out, int outCap, int frames) {
         return arp_.process(evts, n, out, outCap, frames);
@@ -46,6 +49,7 @@ public:
 private:
     std::shared_ptr<Module> module_;
     Arpeggiator arp_;
+    ModLfo lfos_[2];
     std::vector<MidiEvent> arpEvents_;
     double gain_ = 1.0;
     double pan_ = 0.0;

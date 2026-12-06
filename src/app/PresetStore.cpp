@@ -101,12 +101,26 @@ bool PresetStore::seedFactory(const std::string& moduleId) {
     for (int i = 0; i < 8; ++i) base.arp[static_cast<size_t>(i)] = (i == 7) ? 0.4 : 0.0;
     base.name = "INIT";
     save(base);
-    // Two gentle variations so the browser has content on first launch.
-    PresetData a = base; a.name = "WARM";
-    for (int i = 0; i < 16; ++i) a.params[static_cast<size_t>(i)] = std::clamp(a.params[static_cast<size_t>(i)] * 0.8, 0.0, 1.0);
+    // WARM / BRIGHT: vary only continuous, non-VOL parameters.  Discrete
+    // selectors (Choice / PdCurve / numChoices>0) and VOL (slot 15) stay at INIT
+    // so a "gentle variation" never scrambles a mode or fades the level out.
+    auto isDiscrete = [&](int i) {
+        const ParamSpec& ps = mod->params()[i];
+        return ps.numChoices > 0 || ps.hint == WidgetHint::Choice ||
+               ps.hint == WidgetHint::PdCurve;
+    };
+    PresetData a = base;
+    a.name = "WARM";
+    for (int i = 0; i < 16; ++i)
+        if (i != 15 && !isDiscrete(i))
+            a.params[static_cast<size_t>(i)] = std::clamp(base.params[static_cast<size_t>(i)] * 0.8, 0.0, 1.0);
     save(a);
-    PresetData b = base; b.name = "BRIGHT";
-    for (int i = 0; i < 16; ++i) b.params[static_cast<size_t>(i)] = std::clamp(0.5 + (b.params[static_cast<size_t>(i)] - 0.5) * 0.6 + 0.15, 0.0, 1.0);
+    PresetData b = base;
+    b.name = "BRIGHT";
+    for (int i = 0; i < 16; ++i)
+        if (i != 15 && !isDiscrete(i))
+            b.params[static_cast<size_t>(i)] =
+                std::clamp(0.5 + (base.params[static_cast<size_t>(i)] - 0.5) * 0.6 + 0.15, 0.0, 1.0);
     save(b);
     return true;
 }

@@ -1,5 +1,8 @@
 #include "Session.h"
 
+#include "ModuleRegistry.h"
+#include "ParameterMap.h"
+
 namespace expander {
 
 DeviceProfile DeviceProfile::forMode(DeviceMode m) {
@@ -28,8 +31,19 @@ const char* DeviceProfile::label() const {
 void Session::reset() {
     profile = DeviceProfile::forMode(DeviceMode::DT2);
     channelModule.fill("tb303");
-    for (auto& p : channelParam) {
-        p.fill(0.5);
+    // Seed each channel's parameters from its module's ParamSpec defaults
+    // (normalized).  Falls back to 0.5 only if the module is unavailable or the
+    // index is out of range.
+    for (int c = 0; c < kNumChannels; ++c) {
+        auto mod = createModule(channelModule[static_cast<size_t>(c)]);
+        const int np = mod ? mod->numParams() : 0;
+        for (int i = 0; i < 16; ++i) {
+            if (mod && i < np)
+                channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
+                    valueToNorm(mod->params()[i], mod->params()[i].def);
+            else
+                channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)] = 0.5;
+        }
     }
     // Arpeggiator defaults per channel: ARP=OFF, MODE=UP, RATE=1/4, OCT=1,
     // GATE=0.5, SWING=0.5, VEL=KEY, BPM=120.
@@ -37,6 +51,11 @@ void Session::reset() {
     for (auto& a : channelArp) {
         for (int i = 0; i < 8; ++i) a[static_cast<size_t>(i)] = kArpDef[i];
     }
+    // LFO defaults: DEST=0, WAVE=0, SPD=0.5, MULT=3/7, FADE=0.5, PHASE=0, MODE=0, DEPTH=0.5.
+    constexpr double kLfoDef[8] = {0.0, 0.0, 0.5, 3.0 / 7.0, 0.5, 0.0, 0.0, 0.5};
+    for (auto& lfo : channelLfo)
+        for (int i = 0; i < 16; ++i) lfo[static_cast<size_t>(i)] = kLfoDef[i % 8];
+    lfoCcLock = false;
     for (auto& c : customCcMap) c.fill(-1);
     channelGain.fill(1.0);
     channelPan.fill(0.0);
@@ -51,6 +70,16 @@ void Session::reset() {
     trackDrive.fill(0.0);
     trackSendDelay.fill(0.0);
     trackSendReverb.fill(0.0);
+
+    delayBpm = 120.0;
+    delayDivision = 0.5;
+    delayFeedback = 0.35;
+    delayDamping = 0.4;
+    delayMix = 0.3;
+    reverbSize = 0.75;
+    reverbDecay = 0.75;
+    reverbDamping = 0.4;
+    reverbMix = 0.25;
 }
 
 }  // namespace expander

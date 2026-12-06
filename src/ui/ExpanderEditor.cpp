@@ -10,7 +10,9 @@
 #include "ParameterMap.h"
 #include "assets/DinobyteFont.h"
 #include "PdCurveShape.h"
+#include "viz/VizRegistry.h"
 #include "PresetStore.h"
+#include "SessionRecorder.h"
 #include "granular/GranularModule.h"
 
 namespace expander {
@@ -23,19 +25,39 @@ inline const unsigned char* findGlyph(char c) {
     if (idx > 95) idx = 95;
     return assets::kDinobyte[idx];
 }
+
+// Format a duration (seconds) as MM:SS.
+inline juce::String mmss(double sec) {
+    int total = static_cast<int>(sec);
+    if (total < 0) total = 0;
+    return juce::String::formatted("%02d:%02d", total / 60, total % 60);
+}
 }  // namespace
 
 ExpanderEditor::ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBuffer& midi,
-                               AudioBackend& audio, MidiInputRouter& midiIn)
-    : engine_(engine), session_(session), midi_(midi), audio_(audio), midiIn_(midiIn) {
+                               AudioBackend& audio, MidiInputRouter& midiIn,
+                               SessionRecorder& recorder)
+    : engine_(engine), session_(session), midi_(midi), audio_(audio), midiIn_(midiIn),
+      recorder_(recorder) {
     fb_.assign(static_cast<size_t>(kVW) * kVH, false);
     img_ = juce::Image(juce::Image::RGB, kVW, kVH, true);
     setMouseCursor(juce::MouseCursor::NormalCursor);
     setWantsKeyboardFocus(true);
+    // Apply persisted visualizer selection + random queue.
+    viz_.setAutoCycle(session_.vizAutoQueue);
+    viz_.setCycleIntervalSec(session_.vizIntervalSec);
+    if (!session_.vizQueue.empty()) viz_.setQueueIds(session_.vizQueue);
+    if (!viz_.setActiveId(session_.vizId.empty() ? "gol" : session_.vizId)) viz_.setActiveId("gol");
     startTimerHz(30);
     setSize(kVW * 2, kVH * 2);
+    ccFocusScreen_ = session_.ccFocus;
+    usbSend_ = session_.usbSend;
+    engine_.setCcPickup(session_.ccPickup);
+    tab_ = std::clamp(session_.activeTab, 0, 4);
+    selectedChannel_ = std::clamp(session_.selectedChannel, 0, kNumChannels - 1);
+    selectedTrack_ = std::clamp(session_.selectedTrack, 0, kNumTracks - 1);
     engine_.setCcFocus(ccFocusScreen_ ? 1 : 0);
-    engine_.setActiveTab(tab_);
+    engine_.setActiveTab(uiTabToEngineTab(tab_));
     engine_.setFocusTrack(selectedTrack_);
 }
 
@@ -113,6 +135,25 @@ void ExpanderEditor::text(int x, int y, const juce::String& s, int scale) {
     }
 }
 
+// Draw text by clearing pixels (dark cutout) -- used on inverted/filled boxes.
+void ExpanderEditor::textInv(int x, int y, const juce::String& s, int scale) {
+    int cx = x;
+    for (int i = 0; i < s.length(); ++i) {
+        const unsigned char* g = findGlyph(s[i]);
+        for (int r = 0; r < 8; ++r)
+            for (int cbit = 0; cbit < 6; ++cbit)
+                if (g[r] & (1 << (5 - cbit)))
+                    for (int sy = 0; sy < scale; ++sy)
+                        for (int sx = 0; sx < scale; ++sx) {
+                            const int xx = cx + cbit * scale + sx;
+                            const int yy = y + r * scale + sy;
+                            if (xx >= 0 && yy >= 0 && xx < kVW && yy < kVH)
+                                fb_[static_cast<size_t>(yy) * kVW + static_cast<size_t>(xx)] = false;
+                        }
+        cx += 6 * scale;
+    }
+}
+
 int ExpanderEditor::vx(int windowX) const {
     if (destW_ <= 0) return 0;
     return (windowX - ox_) * kVW / destW_;
@@ -130,7 +171,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
     switch (action) {
         case H_CH: selectedChannel_ = arg; lastFlwChannel_ = -1; break;
         case H_RX: midiRx_ = (midiRx_ + 1) % 17; engine_.setMidiRx(midiRx_); break;  // 0..16
-        case H_TAB: tab_ = arg; engine_.setActiveTab(tab_ <= 1 ? 0 : (tab_ == 2 ? 1 : (tab_ == 3 ? 2 : 3))); break;
+        case H_TAB: tab_ = arg; engine_.setActiveTab(uiTabToEngineTab(tab_)); break;
         case H_TRACK: selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); break;
         case H_TRACKSELECT: selectedChannel_ = arg; tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
         case H_MODULE: {
@@ -145,6 +186,13 @@ void ExpanderEditor::handleHit(int action, int arg) {
             if (mod) {
                 engine_.setModule(selectedChannel_, std::move(mod));
                 session_.channelModule[static_cast<size_t>(selectedChannel_)] = ids[static_cast<size_t>(next)];
+                // Reset this channel's session params to the new module's INIT
+                // defaults (mirrors the freshly seeded paramMirror_).
+                for (int i = 0; i < 16; ++i) {
+                    const float v = engine_.paramMirror(selectedChannel_, i);
+                    session_.channelParam[static_cast<size_t>(selectedChannel_)]
+                                      [static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
+                }
             }
             break;
         }
@@ -171,9 +219,73 @@ void ExpanderEditor::handleHit(int action, int arg) {
             engine_.setCcBank(session_.ccBank);
             break;
         }
-        case H_CCFOCUS: ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); break;
+        case H_CCFOCUS: ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); session_.ccFocus = ccFocusScreen_; break;
+        case H_PKP: engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); break;
+        case H_OPT:
+            if (arg >= 0) {
+                switch (arg) {
+                    case 0: engine_.setLfoCcLock(!engine_.lfoCcLock()); session_.lfoCcLock = engine_.lfoCcLock(); break;
+                    case 1: engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); break;
+                    case 2: ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); session_.ccFocus = ccFocusScreen_; break;
+                    case 3: session_.ccBank ^= 1; engine_.setCcBank(session_.ccBank); break;
+                    case 4: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
+                    case 5: flw_ = !flw_; break;
+                }
+            } else { optModal_ = !optModal_; optCursor_ = 0; }
+            break;
+        case H_LFO: break;  // handled by drag (dragKind 4)
         case H_FLW: flw_ = !flw_; break;
         case H_HELP: help_ = !help_; break;
+        case H_REC:
+            if (recorder_.isRecording()) recorder_.stop();
+            else recorder_.start();
+            break;
+        case H_VIZ_MODE: viz_.setMode(static_cast<VizMode>(arg)); break;
+        case H_VIZ_AUTO: viz_.setAutoCycle(!viz_.autoCycle()); break;
+        case H_VIZ_STAGE:
+            if (viz_.activeId() == "off") viz_.setActiveId("gol");
+            viz_.triggerBurst();
+            break;
+        case H_VIZ_BROWSE:
+            vizModal_ = !vizModal_;
+            vizCursor_ = VizRegistry::instance().indexOfId(viz_.activeId());
+            if (vizCursor_ < 0) vizCursor_ = 0;
+            break;
+        case H_VIZ_PREV: viz_.cycleMode(-1); session_.vizId = viz_.activeId(); break;
+        case H_VIZ_NEXT: viz_.cycleMode(1); session_.vizId = viz_.activeId(); break;
+        case H_VIZ_Q:
+            viz_.setAutoCycle(!viz_.autoCycle());
+            session_.vizAutoQueue = viz_.autoCycle();
+            break;
+        case H_VIZ_SELECT:
+            viz_.setActiveId(VizRegistry::instance().entry(arg).id);
+            session_.vizId = viz_.activeId();
+            break;
+        case H_VIZ_Q_TOGGLE:
+            viz_.toggleInQueue(VizRegistry::instance().entry(arg).id);
+            session_.vizQueue = viz_.queueIds();
+            break;
+        case H_VIZ_ALL: {
+            std::vector<std::string> all;
+            const int n = VizRegistry::instance().count();
+            for (int i = 0; i < n; ++i) all.push_back(VizRegistry::instance().entry(i).id);
+            viz_.setQueueIds(all);
+            session_.vizQueue = all;
+            break;
+        }
+        case H_VIZ_NONE:
+            viz_.setQueueIds({});
+            session_.vizQueue = {};
+            break;
+        case H_VIZ_CLOSE: vizModal_ = false; break;
+        case H_VIZ_INT: {
+            const int opts[4] = {10, 15, 30, 60};
+            int cur = viz_.cycleIntervalSec(), idx = 0;
+            for (int i = 0; i < 4; ++i) if (opts[i] == cur) idx = i;
+            viz_.setCycleIntervalSec(opts[(idx + 1) % 4]);
+            session_.vizIntervalSec = viz_.cycleIntervalSec();
+            break;
+        }
         default: break;
     }
     repaint();
@@ -186,13 +298,18 @@ void ExpanderEditor::debugConfigure(int tab, int page, int masterPage, int chann
         if (mod != nullptr) {
             engine_.setModule(selectedChannel_, std::move(mod));
             session_.channelModule[static_cast<size_t>(selectedChannel_)] = moduleId.toStdString();
+            for (int i = 0; i < 16; ++i) {
+                const float v = engine_.paramMirror(selectedChannel_, i);
+                session_.channelParam[static_cast<size_t>(selectedChannel_)]
+                                  [static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
+            }
         }
     }
-    tab_ = std::clamp(tab, 0, 3);
+    tab_ = std::clamp(tab, 0, 5);
     page_ = std::clamp(page, 0, pageCount() - 1);
     masterPage_ = std::clamp(masterPage, 0, 1);
     if (masterPage_ == 1) engine_.setMasterScSource(1);  // demo: SCS = TRK1
-    engine_.setActiveTab(tab_ <= 1 ? 0 : (tab_ == 2 ? 1 : 2));
+    engine_.setActiveTab(uiTabToEngineTab(tab_));
     engine_.setSynthPage(page_);
     engine_.setFocusTrack(selectedTrack_);
     repaint();
@@ -243,7 +360,12 @@ void ExpanderEditor::loadPresetAt(int index) {
         session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)] = pd.params[static_cast<size_t>(i)];
     }
     if (pd.hasArp && m->supportsArp())
-        for (int i = 0; i < 8; ++i) engine_.setChannelArpParam(selectedChannel_, i, pd.arp[static_cast<size_t>(i)]);
+        for (int i = 0; i < 8; ++i) {
+            engine_.setChannelArpParam(selectedChannel_, i, pd.arp[static_cast<size_t>(i)]);
+            engine_.setArpMirror(selectedChannel_, i, static_cast<float>(pd.arp[static_cast<size_t>(i)]));
+            session_.channelArp[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)] =
+                pd.arp[static_cast<size_t>(i)];
+        }
     closePresetBrowser();
 }
 
@@ -277,6 +399,117 @@ void ExpanderEditor::deletePresetAt(int index) {
     PresetStore::remove(m->id(), presetList_[static_cast<size_t>(index)]);
     refreshPresetList();
     repaint();
+}
+
+void ExpanderEditor::drawOptModal() {
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && y >= 0 && x < kVW && y < kVH) fb_[static_cast<size_t>(y) * kVW + x] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) P(x + i, y + j, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r) for (int cb = 0; cb < 6; ++cb)
+                if (g[r] & (1 << (5 - cb))) P(cx + cb, y + r, on);
+            cx += 6;
+        }
+    };
+    const int bx = 30, by = 60, bw = 420, bh = 220;
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    clearBox(bx + 1, by + 1, bw - 2, bh - 2);
+    T(bx + 9, by + 8, "OPTIONS", true);
+    T(bx + 9, by + 18, "SPC/ENT:TOGGLE  ESC:CLOSE", true);
+    static const char* rows[6] = {"LFO CC LOCK", "CC PICKUP", "CC FOCUS", "CC BANK", "USB AUDIO", "AUTO FOLLOW"};
+    static const char* hints[6] = {"LOCK LFO TARGET FROM CC", "SOFT TAKEOVER VS DIRECT", "FOLLOW TAB VS SYNTH LOCK", "CC 70-85 VS CC 16-31", "SEND MIX TO OVERWITCH", "FOLLOW LAST MIDI CH"};
+    for (int i = 0; i < 6; ++i) {
+        const int ry = by + 36 + i * 24;
+        const bool sel = (i == optCursor_);
+        if (sel) R(bx + 6, ry - 2, bw - 12, 20, true);
+        juce::String val;
+        switch (i) {
+            case 0: val = engine_.lfoCcLock() ? "ON" : "OFF"; break;
+            case 1: val = engine_.ccPickup() ? "PKP+" : "PKP-"; break;
+            case 2: val = ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"; break;
+            case 3: val = session_.ccBank == 0 ? "CC16" : "CC70"; break;
+            case 4: val = usbSend_ ? "USB+" : "USB-"; break;
+            default: val = flw_ ? "FLW+" : "FLW-"; break;
+        }
+        T(bx + 10, ry, rows[i], !sel);
+        T(bx + 150, ry, val, !sel);
+        T(bx + 210, ry, hints[i], !sel);
+        addHit(bx + 6, ry - 2, bw - 12, 20, H_OPT, i);
+    }
+    const int fy = by + bh - 22;
+    R(bx + 6, fy, bw - 12, 16, true);
+    T(bx + 10, fy + 4, "[CLOSE]", false);
+    addHit(bx + 6, fy, bw - 12, 16, H_OPT, -1);
+}
+
+void ExpanderEditor::drawVizModal() {
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && y >= 0 && x < kVW && y < kVH) fb_[static_cast<size_t>(y) * kVW + x] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int j = 0; j < h; ++j)
+            for (int i = 0; i < w; ++i) P(x + i, y + j, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r)
+                for (int cb = 0; cb < 6; ++cb)
+                    if (g[r] & (1 << (5 - cb))) P(cx + cb, y + r, on);
+            cx += 6;
+        }
+    };
+    const int bx = 30, by = 38, bw = 420, bh = 298;
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    clearBox(bx + 1, by + 1, bw - 2, bh - 2);
+    T(bx + 9, by + 8, "VIZ BROWSER", true);
+    T(bx + bw - 150, by + 8, "SPC:Q ENT:SEL ESC:CLS", true);
+
+    auto& reg = VizRegistry::instance();
+    const int n = reg.count();
+    const int rows = 9;
+    if (n > 0) vizCursor_ = std::clamp(vizCursor_, 0, n - 1);
+    const int maxScroll = std::max(0, n - rows);
+    int scroll = std::clamp(vizCursor_ - rows / 2, 0, maxScroll);
+    for (int r = 0; r < rows; ++r) {
+        const int idx = scroll + r;
+        if (idx >= n) break;
+        const auto& e = reg.entry(idx);
+        const int ry = by + 26 + r * 18;
+        const bool sel = (idx == vizCursor_);
+        const bool inq = viz_.isInQueue(e.id);
+        if (sel) R(bx + 6, ry - 2, bw - 12, 16, true);
+        T(bx + 9, ry, juce::String(inq ? "[x] " : "[ ] ") + e.name, !sel);
+        T(bx + 120, ry, e.description, !sel);
+        addHit(bx + 6, ry - 2, 64, 16, H_VIZ_Q_TOGGLE, idx);
+        addHit(bx + 70, ry - 2, bw - 76, 16, H_VIZ_SELECT, idx);
+    }
+    // Scroll indicators.
+    if (scroll > 0) T(bx + bw - 20, by + 26, "^", true);
+    if (scroll + rows < n) T(bx + bw - 20, by + bh - 40, "v", true);
+
+    // Footer: filled bright bar with dark cutout text + hint line above.
+    const int fy = by + bh - 24;
+    R(bx + 6, fy, bw - 12, 18, true);
+    T(bx + 10, fy + 5,
+      juce::String("QUEUE:") + (viz_.autoCycle() ? "ON" : "OFF") + "  INT:" +
+          juce::String(viz_.cycleIntervalSec()) + "s",
+      false);
+    T(bx + 190, fy + 5, "[ALL]", false);
+    T(bx + 250, fy + 5, "[NONE]", false);
+    T(bx + bw - 70, fy + 5, "[CLOSE]", false);
+    addHit(bx + 6, fy, bw - 12, 18, H_VIZ_CLOSE, 0);
+    addHit(bx + 186, fy, 60, 18, H_VIZ_ALL, 0);
+    addHit(bx + 246, fy, 66, 18, H_VIZ_NONE, 0);
 }
 
 void ExpanderEditor::drawPresetBrowser() {
@@ -358,6 +591,9 @@ void ExpanderEditor::closeIoModal() {
 }
 
 void ExpanderEditor::applyIoSelection() {
+    // Changing the audio device can restart the stream / change sample rate;
+    // stop any active recording first so the WAV stays valid.
+    if (ioSection_ == 0 && recorder_.isRecording()) recorder_.stop();
     if (ioSection_ == 0) {
         if (ioIndex_ >= 0 && ioIndex_ < static_cast<int>(ioAudio_.size())) {
             audio_.setOutputDevice(ioAudio_[static_cast<size_t>(ioIndex_)]);
@@ -460,20 +696,13 @@ void ExpanderEditor::drawWidget(WidgetHint hint, int x, int y, int w, int h, flo
     const int cy = y + h / 2;
     switch (hint) {
         case WidgetHint::Choice: {
-            // boxed discrete label: 4 cells with the active one inverted
+            // boxed discrete label: 4 clean cells, active one inverted (no stray pips)
             rect(x, y, w, h);
             const int cells = 4;
             const int cw = (w - 2) / cells;
             const int sel = std::min(cells - 1, static_cast<int>(v * cells));
-            for (int i = 0; i < cells; ++i) {
-                const int cxi = x + 1 + i * cw;
-                vline(cxi, y + 1, h - 2);
-                if (i == sel) rect(cxi + 1, y + 2, cw - 2, h - 4);
-            }
-            for (int i = 0; i < cells; ++i) {
-                const int px0 = x + 2 + i * (cw - 1);
-                if (i == sel) rect(px0, y + h - 3, 2, 1); else px(px0, y + h - 3);
-            }
+            for (int i = 1; i < cells; ++i) vline(x + 1 + i * cw, y + 1, h - 2);
+            rect(x + 2 + sel * cw, y + 2, cw - 2, h - 4);
             break;
         }
         case WidgetHint::Dial: {
@@ -776,6 +1005,33 @@ void ExpanderEditor::drawChoiceLabel(int x, int y, int w, int h, const juce::Str
     text(tx, ty, label);
 }
 
+void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
+    rect(x, y, w, h);
+    const int n = w - 2;
+    const int amp = h / 2 - 3;
+    auto val = [](double t, int wv) -> double {
+        t = t - std::floor(t);
+        switch (wv) {
+            case 1: return std::sin(6.283185307179586 * t);
+            case 2: return t < 0.5 ? 1.0 : -1.0;
+            case 3: return 1.0 - 2.0 * t;            // SAW down
+            case 4: return 2.0 * t - 1.0;            // RMP up
+            case 5: { const double e = (std::exp(4.0 * t) - 1.0) / (std::exp(4.0) - 1.0); return e * 2.0 - 1.0; }
+            case 6: { static const double r[8] = {0.2, -0.5, 0.7, -0.2, 0.5, -0.8, 0.3, 0.0}; return r[static_cast<int>(t * 8.0) & 7]; }
+            default: return 1.0 - 4.0 * std::fabs(t - 0.5);  // TRI
+        }
+    };
+    int prevY = y + h / 2;
+    const double cycles = (wave == 6) ? 4.0 : 2.0;
+    for (int i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / n * cycles;
+        const int py = y + h / 2 - static_cast<int>(val(t, wave) * amp);
+        px(x + 1 + i, py);
+        if (std::abs(py - prevY) > 2) vline(x + 1 + i, std::min(py, prevY), std::abs(py - prevY));
+        prevY = py;
+    }
+}
+
 juce::String ExpanderEditor::choiceLabel(const ParamSpec& ps, float v) const {
     const juce::String id = ps.name;
     const int idx = choiceIndex(ps.numChoices > 0 ? ps.numChoices : choiceCount(id.toStdString()), v);
@@ -832,9 +1088,9 @@ juce::String ExpanderEditor::valueReadout(const ParamSpec& ps, float v) const {
 void ExpanderEditor::present(juce::Graphics& g) {
     const int w = getWidth();
     const int h = getHeight();
-    // Largest centered 4:3 rectangle that fits (crisp nearest-neighbor fill).
-    destW_ = std::min(w, h * 4 / 3);
-    destH_ = destW_ * 3 / 4;
+    // Largest centered rectangle that fits, matching the virtual canvas aspect.
+    destW_ = std::min(w, h * kVW / kVH);
+    destH_ = destW_ * kVH / kVW;
     ox_ = (w - destW_) / 2;
     oy_ = (h - destH_) / 2;
 
@@ -886,7 +1142,38 @@ void ExpanderEditor::present(juce::Graphics& g) {
 
 void ExpanderEditor::timerCallback() {
     noteFlash_ *= 0.7f;
+    for (int i = 0; i < 16; ++i) chNoteFlash_[i] *= 0.7f;
+    // Persist UI focus (tab / channel / track) for the next session.
+    session_.activeTab = tab_;
+    session_.selectedChannel = selectedChannel_;
+    session_.selectedTrack = selectedTrack_;
     if (hotkeyCountdown_ > 0) --hotkeyCountdown_;
+    // Recorder strip: blink tick + saved/stop edge detection.
+    ++recTick_;
+    const bool recNow = recorder_.isRecording();
+    if (wasRecording_ && !recNow) recFeedback_ = 75;  // ~2.5s feedback after stop
+    wasRecording_ = recNow;
+    if (recFeedback_ > 0) --recFeedback_;
+    // Pickup-blocked feedback: show "PKP WAIT" briefly when [PKP+] gates a CC.
+    const uint32_t pb = engine_.pickupBlockedSeq();
+    if (pb != lastPickupBlocked_) { lastPickupBlocked_ = pb; pkpWait_ = 15; }  // ~0.5s
+    if (pkpWait_ > 0) --pkpWait_;
+    const uint32_t lb = engine_.lfoLockBlockedSeq();
+    if (lb != lastLfoLockBlocked_) { lastLfoLockBlocked_ = lb; lfoLockToast_ = 24; }  // ~0.8s
+    if (lfoLockToast_ > 0) --lfoLockToast_;
+    // LFO tab CC auto-page flip.
+    const uint32_t lseq = engine_.lfoCcSeq();
+    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); if (tab_ == 3 && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
+    // Visualizer: drain engine taps and advance simulation at 30 Hz (never in paint).
+    {
+        VizNoteEvent notes[64];
+        const size_t nNotes = engine_.popVizNotes(notes, 64);
+        if (nNotes > 0) viz_.pushNotes(notes, nNotes);
+        StereoFrame audio[256];
+        const size_t nAudio = engine_.popVizAudio(audio, 256);
+        if (nAudio > 0) viz_.pushAudio(audio, nAudio, engine_.sampleRate());
+        viz_.step(1.0f / 30.0f);
+    }
     // Keep the page valid if the shown module does not support the arpeggiator.
     const int nPips = pageCount();
     if (page_ >= nPips) page_ = nPips - 1;
@@ -913,6 +1200,13 @@ void ExpanderEditor::timerCallback() {
         const int slot = engine_.synthCcSlot();
         if (tab_ == 1 && ch == selectedChannel_ && slot >= 0 && slot < 16)
             page_ = (slot < 8) ? 0 : 1;  // SYNTH A/B auto-switch (never on the ARP tab)
+    }
+    // Auto-switch MASTER page (A/B) when a MASTER CC lands while viewing MASTER.
+    const unsigned int mseq = engine_.masterCcSeq();
+    if (mseq != lastMasterCcSeq_) {
+        lastMasterCcSeq_ = mseq;
+        const int slot = engine_.masterCcSlot();
+        if (tab_ == 4 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
     }
     if (flw_) {
         const int c = engine_.lastActiveChannel();
@@ -942,6 +1236,67 @@ void ExpanderEditor::timerCallback() {
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     const int kc = key.getKeyCode();
+
+    // [OPT] options modal captures all keys while open.
+    if (optModal_) {
+        if (kc == juce::KeyPress::escapeKey) { optModal_ = false; repaint(); return true; }
+        if (kc == juce::KeyPress::upKey) { optCursor_ = (optCursor_ + 5) % 6; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { optCursor_ = (optCursor_ + 1) % 6; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey || kc == ' ') {
+            const int i = optCursor_;
+            switch (i) {
+                case 0: engine_.setLfoCcLock(!engine_.lfoCcLock()); session_.lfoCcLock = engine_.lfoCcLock(); break;
+                case 1: engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); break;
+                case 2: ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); session_.ccFocus = ccFocusScreen_; break;
+                case 3: session_.ccBank ^= 1; engine_.setCcBank(session_.ccBank); break;
+                case 4: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
+                case 5: flw_ = !flw_; break;
+            }
+            repaint();
+            return true;
+        }
+        return true;  // swallow all other keys
+    }
+
+    // [VIZ] browser modal captures all keys while open.
+    if (vizModal_) {
+        auto& reg = VizRegistry::instance();
+        const int n = reg.count();
+        if (kc == juce::KeyPress::escapeKey) { vizModal_ = false; repaint(); return true; }
+        if (kc == juce::KeyPress::upKey) { if (n > 0) vizCursor_ = (vizCursor_ + n - 1) % n; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (n > 0) vizCursor_ = (vizCursor_ + 1) % n; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) {
+            if (n > 0) { viz_.setActiveId(reg.entry(vizCursor_).id); session_.vizId = viz_.activeId(); }
+            vizModal_ = false; repaint(); return true;
+        }
+        if (kc == ' ' && n > 0) {
+            viz_.toggleInQueue(reg.entry(vizCursor_).id);
+            session_.vizQueue = viz_.queueIds();
+            repaint(); return true;
+        }
+        if (kc == 'q' || kc == 'Q') {
+            viz_.setAutoCycle(!viz_.autoCycle());
+            session_.vizAutoQueue = viz_.autoCycle();
+            repaint(); return true;
+        }
+        if (kc == 't' || kc == 'T') {
+            const int opts[4] = {10, 15, 30, 60};
+            int cur = viz_.cycleIntervalSec(), idx = 0;
+            for (int i = 0; i < 4; ++i) if (opts[i] == cur) idx = i;
+            viz_.setCycleIntervalSec(opts[(idx + 1) % 4]);
+            session_.vizIntervalSec = viz_.cycleIntervalSec();
+            repaint(); return true;
+        }
+        if (kc == 'a' || kc == 'A' || kc == 'n' || kc == 'N') {
+            std::vector<std::string> all;
+            if (kc == 'a' || kc == 'A')
+                for (int i = 0; i < n; ++i) all.push_back(reg.entry(i).id);
+            viz_.setQueueIds(all);
+            session_.vizQueue = all;
+            repaint(); return true;
+        }
+        return true;  // swallow everything else
+    }
 
     // [MAP] modal captures keys while open.
     if (mapModal_) {
@@ -993,31 +1348,35 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     auto setTab = [this](int t) {
         tab_ = t;
         focusLevel_ = 0;
-        // engine activeTab: 0=SYNTH, 1=ARP, 2=TRK FX, 3=MASTER
-        engine_.setActiveTab(t <= 1 ? 0 : (t == 2 ? 1 : (t == 3 ? 2 : 3)));
+        engine_.setActiveTab(uiTabToEngineTab(t));
     };
-    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 5) % 5); };
+    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 6) % 6); };
 
-    // Tab quick-keys: F1-F5 (Q/E, Tab, Left/Right still cycle tabs).
+    // Tab quick-keys: F1-F6 (Q/E, Tab, Left/Right still cycle tabs).
     if (kc == juce::KeyPress::F1Key) { setTab(0); repaint(); return true; }
     if (kc == juce::KeyPress::F2Key) { setTab(1); repaint(); return true; }
     if (kc == juce::KeyPress::F3Key) { setTab(2); repaint(); return true; }
     if (kc == juce::KeyPress::F4Key) { setTab(3); repaint(); return true; }
     if (kc == juce::KeyPress::F5Key) { setTab(4); repaint(); return true; }
+    if (kc == juce::KeyPress::F6Key) { setTab(5); repaint(); return true; }
     if (kc == 'q' || kc == 'Q') { cycleTab(-1); repaint(); return true; }
     if (kc == 'e' || kc == 'E') { cycleTab(1); repaint(); return true; }
     if (kc == juce::KeyPress::tabKey) { cycleTab(key.getModifiers().isShiftDown() ? -1 : 1); repaint(); return true; }
 
     // Track hotkeys 1-8; double-tap the same key toggles to the upper bank (9-16).
+    // Selects track AND channel WITHOUT changing the active tab.
     if (kc >= '1' && kc <= '8') {
         const int d = kc - '1';
         if (lastHotkey_ == d && hotkeyCountdown_ > 0) trackBank_ ^= 1;
         lastHotkey_ = d;
         hotkeyCountdown_ = 12;  // ~0.4s at 30Hz timer
-        selectedTrack_ = trackBank_ * 8 + d;
-        if (selectedTrack_ >= kNumTracks) selectedTrack_ %= kNumTracks;
+        const int nCh = session_.profile.activeChannels;
+        int sel = trackBank_ * 8 + d;
+        if (sel >= kNumTracks) sel %= kNumTracks;
+        selectedTrack_ = sel;
+        selectedChannel_ = (nCh > 0) ? (sel % nCh) : 0;
         engine_.setFocusTrack(selectedTrack_);
-        tab_ = 2; focusLevel_ = 0; engine_.setActiveTab(1);  // show that track's FX
+        lastFlwChannel_ = -1;
         repaint();
         return true;
     }
@@ -1060,6 +1419,28 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
             } else if (up) gridRow_ = (gridRow_ + 1) % 2;
             else if (down) gridRow_ = (gridRow_ + 1) % 2;
             repaint(); return true;
+        } else if (tab_ == 3) {
+            // LFO: Left/Right edge flips LFO 1/2 page.
+            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
+            if (left) {
+                if (gridCol_ == 0) { lfoPage_ ^= 1; gridCol_ = 3; }
+                else gridCol_--;
+            } else if (right) {
+                if (gridCol_ == 3) { lfoPage_ ^= 1; gridCol_ = 0; }
+                else gridCol_++;
+            } else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
+            repaint(); return true;
+        } else if (tab_ == 5) {
+            // MASTER: Left/Right edge flips Page A/B (like SYNTH).
+            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
+            if (left) {
+                if (gridCol_ == 0) { masterPage_ ^= 1; gridCol_ = 3; }
+                else gridCol_--;
+            } else if (right) {
+                if (gridCol_ == 3) { masterPage_ ^= 1; gridCol_ = 0; }
+                else gridCol_++;
+            } else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
+            repaint(); return true;
         } else {
             if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
             if (left) gridCol_ = (gridCol_ + cols - 1) % cols;
@@ -1078,10 +1459,17 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     else if (kc == 'i' || kc == 'I') handleHit(H_IO, 0);
     else if (kc == 'l' || kc == 'L') handleHit(H_MAP, 0);
     else if (kc == 'o' || kc == 'O') handleHit(H_PAL, 0);
+    else if (kc == 'g' || kc == 'G') { optModal_ = !optModal_; optCursor_ = 0; }
     else if (kc == 'f' || kc == 'F') flw_ = !flw_;
-    else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); }
+    else if (kc == 'c' || kc == 'C') { ccFocusScreen_ = !ccFocusScreen_; engine_.setCcFocus(ccFocusScreen_ ? 1 : 0); session_.ccFocus = ccFocusScreen_; }
     else if (kc == 'u' || kc == 'U') { usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; }
     else if (kc == '?' || kc == 'h' || kc == 'H') help_ = !help_;
+    else if (kc == 'r' || kc == 'R') {
+        if (recorder_.isRecording()) recorder_.stop();
+        else recorder_.start();
+    }
+    else if (kc == 'v' || kc == 'V') viz_.cycleMode(1);
+    else if (kc == 'k' || kc == 'K') { engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); }
     else return false;
     repaint();
     return true;
@@ -1108,25 +1496,38 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     text(200, 3, "[" + juce::String(mid) + "]"); addHit(198, 0, 105, 16, H_MODULE, 0);
     text(308, 3, "PRS"); addHit(306, 0, 36, 16, H_PRS, 0);
     text(348, 3, "I/O"); addHit(346, 0, 36, 16, H_IO, 0);
-    text(388, 3, usbSend_ ? "USB+" : "USB-"); addHit(386, 0, 44, 16, H_USB, 0);
-    text(436, 3, session_.ccBank == 0 ? "CC16" : "CC70"); addHit(434, 0, 44, 16, H_CCBANK, 0);
+    text(388, 3, (session_.ccBank == 0 ? "16 " : "70 ") +
+                     juce::String(ccFocusScreen_ ? "SCR" : "SYN") +
+                     (engine_.lfoCcLock() ? " LK" : ""));
+    addHit(388, 0, 88, 16, H_OPT, -1);
 
     // ---- Tabs (y 19..36) ----
-    const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "TRK FX", "MASTER"};
-    for (int i = 0; i < 5; ++i) {
-        const int tx = 3 + i * 57;
-        if (i == tab_) rect(tx, 19, 54, 17); else hline(tx, 35, 54);
-        text(tx + 3, 24, tabs[i]);
-        addHit(tx, 19, 54, 17, H_TAB, i);
+    const char* tabs[6] = {"TRACKS", "SYNTH", "ARP", "LFO", "TRK FX", "MASTER"};
+    const int txs[6] = {3, 49, 89, 117, 145, 191};
+    const int tws[6] = {44, 38, 26, 26, 44, 44};
+    for (int i = 0; i < 6; ++i) {
+        if (i == tab_) rect(txs[i], 19, tws[i], 17);
+        else hline(txs[i], 35, tws[i]);
+        text(txs[i] + 3, 24, tabs[i]);
+        addHit(txs[i], 19, tws[i], 17, H_TAB, i);
     }
-    text(290, 24, "PAL"); addHit(288, 19, 30, 17, H_PAL, 0);
-    text(324, 24, ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"); addHit(322, 19, 54, 17, H_CCFOCUS, 0);
-    text(382, 24, flw_ ? "FLW+" : "FLW-"); addHit(380, 19, 36, 17, H_FLW, 0);
-    text(422, 24, "?"); addHit(420, 19, 14, 17, H_HELP, 0);
-    text(440, 24, "MAP"); addHit(438, 19, 30, 17, H_MAP, 0);
+    text(344, 24, "PAL"); addHit(344, 19, 30, 17, H_PAL, 0);
+    text(378, 24, "MAP"); addHit(378, 19, 30, 17, H_MAP, 0);
+    text(412, 24, "OPT"); addHit(412, 19, 36, 17, H_OPT, -1);
+    text(452, 24, "?");   addHit(452, 19, 18, 17, H_HELP, 0);
     hline(0, 37, kVW);
 
     const int bodyY = 40;
+    auto lfoBadge = [&](int ch, int slot) -> juce::String {
+        const bool dep = std::fabs(engine_.lfoDepth(ch, 0)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 1)) > 0.001f;
+        if (!dep) return juce::String();
+        const int d0 = engine_.lfoTargetDest(ch, 0);
+        const int d1 = engine_.lfoTargetDest(ch, 1);
+        juce::String s;
+        if (d0 == slot + 1 || d0 == 17 + slot) s += engine_.lfoCcLock() ? "L1*" : "L1";
+        if (d1 == slot + 1 || d1 == 17 + slot) s += engine_.lfoCcLock() ? "L2*" : "L2";
+        return s;
+    };
     if (tab_ == 0) {
         const int cols = 4;
         const int tw = 114, th = 60, gx = 6, gy = bodyY;
@@ -1141,7 +1542,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             text(x + 3, y + 3, "CH" + juce::String(i + 1));
             text(x + 3, y + 15, tm ? tm->id() : "NONE");
             text(x + 3, y + 27, "RX:" + juce::String(i + 1));
-            if (noteFlash_ > 0.4f && i == selectedChannel_) text(x + 60, y + 3, "NOTE");
+            const uint32_t nc = engine_.channelNoteCount(i);
+            if (nc != lastChNote_[i]) { lastChNote_[i] = nc; chNoteFlash_[i] = 1.0f; }
+            if (chNoteFlash_[i] > 0.4f) text(x + 60, y + 3, "NOTE");
             bar(x + 3, y + 42, tw - 6, 10, engine_.trackPeak(i));
             addHit(x, y, tw, th, H_TRACKSELECT, i);
         }
@@ -1171,6 +1574,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             const juce::String ro = ps ? valueReadout(*ps, v) : juce::String("--");
             text(x, y + 78, ro);
             text(x + 66, y + 78, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
+            const juce::String sbd = lfoBadge(selectedChannel_, idx);
+            if (sbd.isNotEmpty()) text(x + 90, y + 78, sbd);
             if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
@@ -1209,7 +1614,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 const int col = i % 4, row = i / 4;
                 const int x = 6 + col * 118;
                 const int y = bodyY + row * 126;
-                float v = engine_.paramMirror(selectedChannel_, i);
+                float v = engine_.arpMirror(selectedChannel_, i);
                 if (v < 0.0f) v = static_cast<float>(arpDef[i]);
                 juce::String readout;
                 WidgetHint hw = WidgetHint::Dial;
@@ -1232,6 +1637,75 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             }
         }
     } else if (tab_ == 3) {
+        static const char* lfoNames[8] = {"DEST", "WAVE", "SPD", "MULT", "FADE", "PHASE", "MODE", "DEPTH"};
+        static const char* multCh[8] = {"FREE", "x0.25", "x0.5", "x1", "x2", "x4", "x8", "x16"};
+        static const char* modeCh[4] = {"FREE", "TRIG", "HOLD", "ONE"};
+        static const char* waveCh[7] = {"TRI", "SIN", "SQR", "SAW", "RMP", "EXP", "RND"};
+        static const char* tnames[8] = {"GAIN", "LOW", "MID", "HIGH", "DRIVE", "DLY", "REV", "PAN"};
+        const int base = lfoPage_ * 8;
+        auto destName = [&](int d) -> juce::String {
+            if (d <= 0) return "OFF";
+            if (d <= 16) {
+                const Module* m = engine_.module(selectedChannel_);
+                const int s = d - 1;
+                const char* nm = (m && s < m->numParams()) ? m->params()[s].name : "?";
+                return juce::String("S:") + nm;
+            }
+            return juce::String("T:") + tnames[d - 17];
+        };
+        for (int i = 0; i < 8; ++i) {
+            const int col = i % 4, row = i / 4;
+            const int x = 6 + col * 118;
+            const int y = bodyY + row * 126;
+            text(x, y, lfoNames[i]);
+            float v = engine_.lfoMirror(selectedChannel_, base + i);
+            if (v < 0.0f) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(base + i)]);
+            juce::String readout;
+            if (i == 0) {
+                const int di = engine_.lfoTargetDest(selectedChannel_, lfoPage_);
+                const juce::String dn = destName(di);
+                rect(x, y + 12, 108, 60);
+                text(x + (108 - dn.length() * 6) / 2, y + 12 + 22, dn);
+                hline(x + 1, y + 12 + 50, 106);
+                hline(x + 1, y + 12 + 51, static_cast<int>(106.0 * (di / 24.0)));
+                readout = dn;
+            } else if (i == 1) {
+                const int wi = std::min(6, static_cast<int>(v * 7.0));
+                drawLfoWave(x, y + 12, 108, 60, wi);
+                readout = waveCh[wi];
+            } else if (i == 3) {
+                rect(x, y + 12, 108, 60);
+                const int mi = std::min(7, static_cast<int>(v * 8.0));
+                for (int k = 0; k < 8; ++k) {
+                    const int sx = x + 2 + k * 13;
+                    rect(sx, y + 12 + 48, 11, 6);
+                    if (k == mi) for (int yy = 1; yy < 5; ++yy) hline(sx, y + 12 + 48 + yy, 11);
+                }
+                const juce::String ml = multCh[mi];
+                text(x + (108 - ml.length() * 6) / 2, y + 12 + 20, ml);
+                readout = ml;
+            } else if (i == 6) {
+                drawWidget(WidgetHint::Choice, x, y + 12, 108, 60, v, i);
+                readout = modeCh[std::min(3, static_cast<int>(v * 4.0))];
+            } else {
+                const WidgetHint hw = (i == 4 || i == 7) ? WidgetHint::Bipolar : WidgetHint::Dial;
+                drawWidget(hw, x, y + 12, 108, 60, v, i);
+                if (i == 2) readout = juce::String(v, 2);
+                else if (i == 4) readout = juce::String((v - 0.5) * 2.0, 2);
+                else if (i == 5) readout = juce::String(v * 360.0, 0);
+                else { const int pct = static_cast<int>(std::lround((v - 0.5) * 200.0)); readout = (pct > 0 ? "+" + juce::String(pct) : juce::String(pct)) + "%"; }
+            }
+            text(x, y + 78, readout);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            addHit(x, y + 12, 108, 60, H_LFO, base + i);
+        }
+        for (int p = 0; p < 2; ++p) {
+            const int pipx = 222 + p * 18;
+            const int py0 = 322;
+            if (p == lfoPage_) { rect(pipx, py0, 14, 14); text(pipx + 4, py0 + 3, p == 0 ? "1" : "2"); }
+            else rect(pipx + 1, py0 + 1, 11, 11);
+        }
+    } else if (tab_ == 4) {
         const char* names[8] = {"LVL", "LOW", "MID", "HI", "DRV", "DLY", "REV", "PAN"};
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
@@ -1256,11 +1730,13 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 12, 108, 60, v, i);
             const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)] : v * (i == 0 ? 2.0 : 1.0);
             text(x, y + 78, juce::String(disp, 2));
+            const juce::String bd = lfoBadge(selectedChannel_, i);
+            if (bd.isNotEmpty()) text(x + 70, y + 78, bd);
             if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
             addHit(x, y + 12, 108, 60, H_FX, i);
         }
     } else {
-        const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMTX", "THR", "RATIO", "GAIN"};
+        const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMIX", "DLYDAMP", "REVDEC", "REVDAMP"};
         const char* namesB[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
         const char** names = (masterPage_ == 0) ? namesA : namesB;
         const int base = masterPage_ * 8;
@@ -1269,7 +1745,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             int src = engine_.masterScSource();
             if (src <= 0) return "MAIN";
             if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
-            int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch);
+            if (src <= 32) { int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch); }
+            if (src <= 48) { int t = src - 32; if (t > maxSide) t = maxSide; return "T" + juce::String(t) + "*"; }
+            int c = src - 48; if (c > maxSide) c = maxSide; return "C" + juce::String(c) + "*";
         };
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
@@ -1286,18 +1764,18 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     case 2: v = session_.delayMix; break;
                     case 3: v = session_.reverbSize; break;
                     case 4: v = session_.reverbMix; break;
-                    case 5: v = (session_.masterThreshold + 60.0) / 60.0; break;
-                    case 6: v = (session_.masterRatio - 1.0) / 19.0; break;
-                    case 7: v = (session_.masterGain + 24.0) / 48.0; break;
+                    case 5: v = session_.delayDamping; break;
+                    case 6: v = session_.reverbDecay; break;
+                    case 7: v = session_.reverbDamping; break;
                 }
             } else {
                 switch (i) {
-                    case 0: v = engine_.masterScSource() / 32.0; break;
-                    case 1: v = (session_.masterAttack - 0.1) / 499.9; break;
-                    case 2: v = (session_.masterRelease - 1.0) / 1999.0; break;
+                    case 0: v = engine_.masterScSource() / 64.0; break;
+                    case 1: v = std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0); break;
+                    case 2: v = std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0); break;
                     case 3: v = session_.masterScHpf / 2000.0; break;
                     case 4: v = session_.masterCompMix; break;
-                    case 5: v = (session_.masterThreshold + 60.0) / 60.0; break;
+                    case 5: v = (session_.masterThreshold + 40.0) / 40.0; break;
                     case 6: v = (session_.masterRatio - 1.0) / 19.0; break;
                     case 7: v = (session_.masterGain + 24.0) / 48.0; break;
                 }
@@ -1305,13 +1783,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             WidgetHint hw = WidgetHint::Level;
             juce::String readout = juce::String(v, 2);
             if (masterPage_ == 0) {
-                if (i == 5 || i == 6) hw = WidgetHint::Comp;
-                else if (i == 0) hw = WidgetHint::Envelope;
+                if (i == 0) hw = WidgetHint::Envelope;
             } else {
                 switch (i) {
                     case 0: hw = WidgetHint::Choice; readout = scsName(); break;
-                    case 1: hw = WidgetHint::Envelope; readout = juce::String(0.1 + v * 499.9, 1); break;
-                    case 2: hw = WidgetHint::Envelope; readout = juce::String(1.0 + v * 1999.0, 0); break;
+                    case 1: hw = WidgetHint::Envelope; readout = juce::String(0.5 * std::pow(200.0, v), 1) + "ms"; break;
+                    case 2: hw = WidgetHint::Envelope; readout = juce::String(15.0 * std::pow(80.0, v), 0) + "ms"; break;
                     case 3: hw = WidgetHint::Filter; readout = juce::String(v * 2000.0, 0); break;
                     case 4: hw = WidgetHint::Level; break;
                     case 5: case 6: hw = WidgetHint::Comp; break;
@@ -1334,7 +1811,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     }
 
     // ---- Bottom telemetry bar (y 340..359) ----
-    const int ty = kVH - 20;
+    const int ty = kMainH - 20;
     hline(0, ty - 2, kVW);
     text(3, ty, "TRK" + juce::String(selectedTrack_ + 1));
     bar(33, ty, 60, 10, engine_.trackPeak(selectedTrack_));
@@ -1350,6 +1827,52 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     addHit(432, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 15) % 16);
     addHit(459, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 1) % 16);
 
+    // ---- Utility strip (y 360..375): visualizer pills + [REC] ----
+    hline(0, kMainH - 2, kVW);  // divider at y=358
+    {
+        const int pillY = kMainH, pillH = 13;
+        auto button = [&](int x, int w, const juce::String& label, bool active, int action, int arg) {
+            chamfer(x, pillY, w, pillH);
+            if (active) {
+                for (int yy = pillY + 1; yy < pillY + pillH - 1; ++yy) hline(x + 1, yy, w - 2);
+                textInv(x + 4, pillY + 3, label);
+            } else {
+                text(x + 4, pillY + 3, label);
+            }
+            addHit(x, pillY, w, pillH, action, arg);
+        };
+        button(4, 94, "[VIZ:" + juce::String(viz_.activeName()) + "]", vizModal_, H_VIZ_BROWSE, 0);
+        button(101, 14, "<", false, H_VIZ_PREV, 0);
+        button(118, 14, ">", false, H_VIZ_NEXT, 0);
+        button(136, 70,
+               viz_.autoCycle() ? ("Q:" + juce::String(viz_.cycleIntervalSec()) + "s") : "Q:OFF",
+               viz_.autoCycle(), H_VIZ_Q, 0);
+
+        // Right: recorder button (x=340..475); status text at x=214.
+        const bool rec = recorder_.isRecording();
+        const double elapsed = recorder_.elapsedSeconds();
+        const uint64_t drop = recorder_.droppedFrames();
+        if (rec) text(214, kMainH + 3, drop > 0 ? "DROP!" : "REC");
+        else if (recFeedback_ > 0) text(214, kMainH + 3, "SAVED WAV");
+        else if (lfoLockToast_ > 0) text(214, kMainH + 3, "LFO LOCK");
+        else if (pkpWait_ > 0 && engine_.ccPickup()) text(214, kMainH + 3, "PKP WAIT");
+        const int bx = 340, by = kMainH + 1, bw = 136, bh = 15;
+        chamfer(bx, by, bw, bh);
+        if (rec) {
+            // Steady solid inverted button (no strobe): filled bright + dark cutout.
+            for (int yy = by + 1; yy < by + bh - 1; ++yy) hline(bx + 1, yy, bw - 2);
+            textInv(bx + 4, by + 4, "REC " + mmss(elapsed));
+        } else {
+            text(bx + 4, by + 4, "[REC]");
+        }
+        addHit(bx, by, bw, bh, H_REC, 0);
+    }
+
+    // ---- Visualizer stage (y 376..455) ----
+    chamfer(2, 376, 476, 78);
+    viz_.render(fb_, kVW, kVH, VizStageRect{4, 378, 472, 74});
+    addHit(4, 378, 472, 74, H_VIZ_STAGE, 0);
+
     if (help_) {
         shadow(30, 40, 420, 280);
         chamfer(30, 40, 420, 280);
@@ -1362,7 +1885,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         };
         struct HRow { const char* key; const char* desc; };
         static const HRow rows[] = {
-            {"[ F1-F5 ]", "SWITCH TABS (TRACKS..MASTER)"},
+            {"[ F1-F6 ]", "SWITCH TABS (TRACKS..MASTER)"},
             {"[ 1 - 8 ]", "SELECT TRACK (2x = 9-16)"},
             {"[ ARROWS ]", "NAVIGATE GRID / TABS"},
             {"[ TAB ]", "CYCLE TABS (Q / E)"},
@@ -1370,11 +1893,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             {"[ ESC ]", "CLOSE MODAL / BACK"},
             {"[ P ]", "PRESET BROWSER"},
             {"[ I ]", "AUDIO & MIDI I/O"},
+            {"[ G ]", "OPTIONS (LFO LOCK/PKP)"},
             {"[ O ]", "OLED PALETTE"},
             {"[ M ]", "CHANGE MODULE"},
-            {"[ F ]", "AUTO-FOLLOW MIDI TRACK"},
-            {"[ C ]", "CC FOCUS (SCREEN vs SYNTH)"},
+            {"[ F/C ]", "AUTO-FOLLOW / CC FOCUS"},
             {"[ L ]", "CC MAP / MIDI LEARN"},
+            {"[ R/V/K ]", "REC / VIZ / PKP"},
         };
         int ry = 66;
         for (const auto& r : rows) {
@@ -1387,6 +1911,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     if (presetBrowser_) drawPresetBrowser();
     if (ioModal_) drawIoModal();
     if (mapModal_) drawMapModal();
+    if (vizModal_) drawVizModal();
+    if (optModal_) drawOptModal();
 
     present(g);
 }
@@ -1399,6 +1925,51 @@ void ExpanderEditor::resized() {
     repaint();
 }
 
+void ExpanderEditor::writeDragToSession(int kind, int slot, float v) {
+    if (kind == 4) return;  // LFO handled separately
+    const int c = selectedChannel_;
+    const int t = selectedTrack_;
+    if (kind == 1) {
+        if (tab_ == 2) {
+            if (slot >= 0 && slot < 8) session_.channelArp[static_cast<size_t>(c)][static_cast<size_t>(slot)] = v;
+        } else {
+            if (slot >= 0 && slot < 16) session_.channelParam[static_cast<size_t>(c)][static_cast<size_t>(slot)] = v;
+        }
+    } else if (kind == 2) {
+        switch (slot) {
+            case 0: session_.trackGain[static_cast<size_t>(t)] = v * 2.0; break;
+            case 1: session_.trackLow[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+            case 2: session_.trackMid[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+            case 3: session_.trackHigh[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+            case 4: session_.trackDrive[static_cast<size_t>(t)] = v; break;
+            case 5: session_.trackSendDelay[static_cast<size_t>(t)] = v; break;
+            case 6: session_.trackSendReverb[static_cast<size_t>(t)] = v; break;
+            case 7: session_.trackPan[static_cast<size_t>(t)] = v * 2.0 - 1.0; break;
+            default: break;
+        }
+    } else {
+        switch (slot) {
+            case 0: session_.delayDivision = v * 2.0; break;
+            case 1: session_.delayFeedback = v * 0.95; break;
+            case 2: session_.delayMix = v; break;
+            case 3: session_.reverbSize = v; break;
+            case 4: session_.reverbMix = v; break;
+            case 5: session_.delayDamping = v; break;
+            case 6: session_.reverbDecay = v; break;
+            case 7: session_.reverbDamping = v; break;
+            case 8: session_.masterScSource = static_cast<int>(std::lround(v * 64.0)); break;
+            case 9: session_.masterAttack = 0.5 * std::pow(200.0, v); break;
+            case 10: session_.masterRelease = 15.0 * std::pow(80.0, v); break;
+            case 11: session_.masterScHpf = v * 2000.0; break;
+            case 12: session_.masterCompMix = v; break;
+            case 13: session_.masterThreshold = -40.0 + v * 40.0; break;
+            case 14: session_.masterRatio = 1.0 + v * 19.0; break;
+            case 15: session_.masterGain = v * 48.0 - 24.0; break;
+            default: break;
+        }
+    }
+}
+
 void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
     grabKeyboardFocus();
     const int x = vx(e.x);
@@ -1407,11 +1978,14 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
-            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER) {
+            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO) {
                 dragParam_ = h.arg;
-                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : 3;
+                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : 4;
                 const float v = std::clamp(static_cast<float>(x - h.x) / h.w, 0.0f, 1.0f);
-                if (dragKind_ == 1) {
+                if (dragKind_ == 4) {
+                    engine_.setChannelLfoParam(selectedChannel_, h.arg, v);
+                    session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(h.arg)] = v;
+                } else if (dragKind_ == 1) {
                     if (tab_ == 2) {
                         engine_.setChannelArpParam(selectedChannel_, h.arg, v);  // ARP tab (arg 0..7)
                     } else {
@@ -1427,6 +2001,7 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
                 } else {
                     engine_.setMasterFxParam(h.arg, v);
                 }
+                writeDragToSession(dragKind_, h.arg, v);
                 repaint();
                 return;
             }
@@ -1455,7 +2030,11 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
         engine_.setTrackFxParam(dragParam_, v);
     } else if (dragKind_ == 3) {
         engine_.setMasterFxParam(dragParam_, v);
+    } else if (dragKind_ == 4) {
+        engine_.setChannelLfoParam(selectedChannel_, dragParam_, v);
+        session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(dragParam_)] = v;
     }
+    writeDragToSession(dragKind_, dragParam_, v);
     repaint();
 }
 

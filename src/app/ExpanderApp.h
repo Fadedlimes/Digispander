@@ -10,6 +10,7 @@
 #include "MidiRingBuffer.h"
 #include "Session.h"
 #include "ExpanderEditor.h"
+#include "SessionRecorder.h"
 
 namespace expander {
 
@@ -54,6 +55,7 @@ private:
     std::unique_ptr<AudioBackend> audio_;
     MidiInputRouter midiIn_;
     Session session_;
+    std::unique_ptr<SessionRecorder> recorder_;
     std::unique_ptr<ExpanderEditor> editor_;
     std::unique_ptr<juce::DocumentWindow> mainWindow_;
 };

@@ -35,7 +35,7 @@ private:
     void onNoteOn(int note, int vel);
     void onNoteOff(int note);
     void rebuildActive();
-    int pickNote(int step) const;
+    int pickNote(int step, uint8_t& velOut) const;
     double stepBeats() const;
     int emit(MidiEvent* out, int cap, int count, MidiEvent::Type type, int note, int vel, int off);
 
@@ -53,16 +53,24 @@ private:
     bool held_[128] = {false};
     bool latch_[128] = {false};
     int vel_[128] = {0};
+    // Held keys tracked while the arp is OFF (so OFF->ON can release them cleanly).
+    bool passthroughHeld_[128] = {false};
+    int passthroughVel_[128] = {0};
     int notes_[kMaxNotes] = {0};   // ascending, for UP/DOWN/UPDN/DNUP
     int order_[kMaxNotes] = {0};   // press order, for ORDER
     int numNotes_ = 0;
     int seq_[kMaxNotes * 4] = {0};  // expanded step sequence (up to 4 octaves)
+    uint8_t seqVel_[kMaxNotes * 4] = {0};  // per-step base velocity (un-shifted)
     int seqLen_ = 0;
 
     double phase_ = 0.0;
     int step_ = 0;
     int arpNote_ = -1;
     bool wasEnabled_ = false;
+    bool pendingNoteOff_ = false;
+    int pendingOffNote_ = -1;
+    int pendingOffNotes_[16] = {0};
+    int pendingOffCount_ = 0;
     uint32_t lastResetSeq_ = 0;
     mutable uint32_t rng_ = 0x1234567u;
 };

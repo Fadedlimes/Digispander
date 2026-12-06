@@ -9,6 +9,13 @@ namespace expander {
 
 std::atomic<bool> MidiInputRouter::verbose_{false};
 
+namespace {
+int64_t nowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
 MidiInputRouter::MidiInputRouter() = default;
 MidiInputRouter::~MidiInputRouter() {
     stop();
@@ -24,6 +31,7 @@ juce::Array<juce::MidiDeviceInfo> MidiInputRouter::availableDevices() {
 bool MidiInputRouter::start(MidiRingBuffer& ring, const juce::String& identifier) {
     stop();
     ring_ = &ring;
+    ring.clear();  // flush stale buffered MIDI so a new port/session can't replay old CCs
     deviceId_ = identifier.toStdString();
     auto openOne = [&](const juce::MidiDeviceInfo& d) -> bool {
         input_ = juce::MidiInput::openDevice(d.identifier, this);
@@ -31,6 +39,7 @@ bool MidiInputRouter::start(MidiRingBuffer& ring, const juce::String& identifier
         openedId_ = d.identifier;
         selectedName_ = d.name.toStdString();
         input_->start();
+        openMs_.store(nowMs(), std::memory_order_relaxed);
         std::fprintf(stderr, "[midi] opened '%s' and started\n", d.name.toRawUTF8());
         return true;
     };
@@ -41,6 +50,7 @@ bool MidiInputRouter::start(MidiRingBuffer& ring, const juce::String& identifier
         }
         selectedName_ = "ALL MIDI INPUTS";
         if (allInputs_.empty()) { ring_ = nullptr; return false; }
+        openMs_.store(nowMs(), std::memory_order_relaxed);
         std::fprintf(stderr, "[midi] opened ALL (%zu inputs)\n", allInputs_.size());
         return true;
     }
@@ -82,6 +92,10 @@ void MidiInputRouter::stop() {
 void MidiInputRouter::handleIncomingMidiMessage(juce::MidiInput* source,
                                                 const juce::MidiMessage& m) {
     (void)source;
+    // Settle guard: drop CC for the first 150 ms after the port opens so a
+    // USB/ALSA connect burst can't clobber restored session params on boot.
+    const int64_t o = openMs_.load(std::memory_order_relaxed);
+    if (m.isController() && o != 0 && (nowMs() - o) < 150) return;
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     dispatchAt(m, std::chrono::duration<double>(now).count());
 }
@@ -102,6 +116,11 @@ void MidiInputRouter::dispatchAt(const juce::MidiMessage& m, double nowSeconds) 
     if (m.isActiveSense() || m.isSysEx() ||
         m.isSongPositionPointer() || m.isQuarterFrame() || m.isFullFrame() ||
         m.isMidiMachineControlMessage()) {
+        return;
+    }
+    // Drop System Reset (0xFF) and any other system status byte (0xF0..0xFE) so a
+    // panic/reset can never fall through and be mis-read as a channel event.
+    if (m.getRawDataSize() > 0 && (m.getRawData()[0] & 0xF0) == 0xF0) {
         return;
     }
     if (ring_ == nullptr) {

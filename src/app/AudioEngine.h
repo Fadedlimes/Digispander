@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -13,8 +14,24 @@
 #include "Reverb.h"
 #include "Compressor.h"
 #include "DeviceProfile.h"
+#include "SpscRingBuffer.h"
 
 namespace expander {
+
+struct Session;
+
+// Lightweight POD telemetry frames (trivially copyable, lock-free friendly).
+struct StereoFrame {
+    float l = 0.0f;
+    float r = 0.0f;
+};
+
+struct VizNoteEvent {
+    uint8_t channel = 0;
+    uint8_t note = 0;
+    uint8_t velocity = 0;
+    uint8_t _pad = 0;
+};
 
 class AudioEngine {
 public:
@@ -34,6 +51,21 @@ public:
     unsigned int ccCount() const;
     float paramMirror(int channel, int index) const;
     void setParamMirror(int channel, int index, float v);
+    float arpMirror(int channel, int index) const;
+    void setArpMirror(int channel, int index, float v);
+    uint32_t channelNoteCount(int channel) const;
+
+    // Dual per-channel LFO.
+    void setChannelLfoParam(int ch, int slot, double norm);
+    float lfoMirror(int ch, int slot) const;
+    void setLfoMirror(int ch, int slot, float v);
+    void setLfoCcLock(bool b) { lfoCcLock_.store(b, std::memory_order_relaxed); }
+    bool lfoCcLock() const { return lfoCcLock_.load(std::memory_order_relaxed); }
+    uint32_t lfoLockBlockedSeq() const { return lfoLockBlockedSeq_.load(std::memory_order_relaxed); }
+    int lfoCcSlot() const { return lfoCcSlot_.load(std::memory_order_relaxed); }
+    uint32_t lfoCcSeq() const { return lfoCcSeq_.load(std::memory_order_relaxed); }
+    int lfoTargetDest(int ch, int lfoIdx) const;
+    float lfoDepth(int ch, int lfoIdx) const;
 
     void setModule(int channel, std::unique_ptr<Module> module);
     Module* module(int channel);
@@ -57,19 +89,23 @@ public:
     void setDelayDivision(double d);
     void setDelayFeedback(double f);
     void setDelayMix(double m);
+    void setDelayDamping(double d);
     void setReverbSize(double s);
     void setReverbDecay(double d);
     void setReverbMix(double m);
+    void setReverbDamping(double d);
     void setMasterThreshold(double db);
     void setMasterRatio(double r);
     void setMasterAttack(double ms);
     void setMasterRelease(double ms);
     void setMasterMakeup(double db);
     void setMasterGain(double db);
-    void setMasterScSource(int s);   // 0=MAIN, 1..16=TRK, 17..32=CH
+    void setMasterScSource(int s);   // 0=MAIN,1..16=TRK,17..32=CH,33..48=T*,49..64=C*
     void setMasterScHpf(double hz);
     void setMasterCompMix(double m);
     int masterScSource() const { return masterScSource_.load(std::memory_order_relaxed); }
+    double masterAttackMs() const { return master_.attack(); }
+    double masterReleaseMs() const { return master_.release(); }
     void setUsbSend(bool on) { usbSend_ = on; }
 
     // MIDI RX filter: 0 = omni (all channels), 1..16 = only that MIDI channel.
@@ -83,14 +119,23 @@ public:
     // 1 = SCREEN (follows the active UI tab: TRK FX / MASTER).
     void setCcFocus(int f) { ccFocus_ = f; }
     int ccFocus() const { return ccFocus_; }
-    void setActiveTab(int t) { activeTab_ = t; }
+    void setCcPickup(bool b) { if (b) resetPickupAll(); ccPickup_.store(b, std::memory_order_relaxed); }
+    bool ccPickup() const { return ccPickup_.load(std::memory_order_relaxed); }
+    uint32_t pickupBlockedSeq() const { return pickupBlockedSeq_.load(std::memory_order_relaxed); }
+    void setActiveTab(int t) { activeTab_ = t; resetPickupAll(); }
     int activeTab() const { return activeTab_; }
     void setSynthPage(int p) { synthPage_ = p; }
     int synthPage() const { return synthPage_.load(std::memory_order_relaxed); }
-    void setFocusTrack(int t) { focusTrack_ = t; }
+    void setFocusTrack(int t) { focusTrack_ = t; resetPickupAll(); }
     int focusTrack() const { return focusTrack_; }
-    void setTrackFxParam(int slot, double n) { applyTrackParam(slot, n); }
-    void setMasterFxParam(int slot, double n) { applyMasterParam(slot, n); }
+    void setTrackFxParam(int slot, double n) {
+        applyTrackParam(slot, n);
+        if (slot >= 0 && slot < 8) trackLatched_[static_cast<size_t>(focusTrack_.load(std::memory_order_relaxed))][static_cast<size_t>(slot)] = false;
+    }
+    void setMasterFxParam(int slot, double n) {
+        applyMasterParam(slot, n);
+        if (slot >= 0 && slot < 16) masterLatched_[static_cast<size_t>(slot)] = false;
+    }
 
     int lastActiveChannel() const { return lastActiveChannel_.load(std::memory_order_relaxed); }
     float fxMirror(int index) const;
@@ -100,6 +145,8 @@ public:
     int synthCcChannel() const { return synthCcChannel_.load(std::memory_order_relaxed); }
     int synthCcSlot() const { return synthCcSlot_.load(std::memory_order_relaxed); }
     unsigned int synthCcSeq() const { return synthCcSeq_.load(std::memory_order_relaxed); }
+    int masterCcSlot() const { return masterCcSlot_.load(std::memory_order_relaxed); }
+    unsigned int masterCcSeq() const { return masterCcSeq_.load(std::memory_order_relaxed); }
     unsigned int pageFlipSeq() const { return pageFlipSeq_.load(std::memory_order_relaxed); }
     int lastCcNumber() const { return lastCcNumber_.load(std::memory_order_relaxed); }
     // Custom CC map (MIDI learn): bind `cc` to `slot` on `channel` (cc<0 = clear).
@@ -112,6 +159,20 @@ public:
                 float* outUsbL, float* outUsbR, int frames);
 
     void reset();
+
+    // Export all live parameters (from the mirrors) back into a Session.
+    void syncToSession(Session& s) const;
+
+    // ---- Recording / visualizer taps (lock-free, no allocation in render) ----
+    void setRecordingActive(bool active);  // setting true resets the frame counters
+    bool isRecordingActive() const;
+    void clearRecordingBuffer();  // only call when recActive_ is false
+    size_t popRecordedFrames(StereoFrame* dst, size_t maxFrames);
+    uint64_t recordedFrames() const;
+    uint64_t droppedRecordFrames() const;
+    size_t popVizAudio(StereoFrame* dst, size_t maxFrames);
+    size_t popVizNotes(VizNoteEvent* dst, size_t maxEvents);
+    double sampleRate() const { return sr_; }
 
 private:
     void applyTrackParam(int slot, double n);
@@ -140,6 +201,7 @@ private:
     std::vector<float> trackL_, trackR_;
     std::vector<float> chanL_, chanR_;
     std::vector<float> scBuf_;  // pre-allocated mono sidechain detector
+    std::vector<float> scBypassL_, scBypassR_;  // SCS T*/C* dry-bypass (post-FX)
     std::vector<float> silent_;  // zero buffer for absent track inputs
     std::vector<MidiEvent> chanEvents_;
     std::vector<MidiEvent> arpEvents_;  // arpeggiator output (preallocated, RT-safe)
@@ -154,6 +216,7 @@ private:
     std::atomic<float> masterPeak_{0.0f};
     std::atomic<float> compGR_{0.0f};
     std::atomic<unsigned int> noteOnCount_{0};
+    std::array<std::atomic<uint32_t>, kNumChannels> chNoteCount_{};
     std::atomic<unsigned int> ccCount_{0};
     std::atomic<int> midiRx_{0};
     std::atomic<int> ccBank_{1};
@@ -165,14 +228,48 @@ private:
     std::atomic<int> synthCcChannel_{-1};
     std::atomic<int> synthCcSlot_{-1};
     std::atomic<unsigned int> synthCcSeq_{0};
+    std::atomic<int> masterCcSlot_{-1};
+    std::atomic<unsigned int> masterCcSeq_{0};
     std::atomic<unsigned int> pageFlipSeq_{0};
     std::atomic<int> lastCcNumber_{-1};
-    std::array<std::array<int, 16>, kNumChannels> ccMap_;  // custom CC per slot (-1 = default)
+    std::array<std::array<int, 16>, kNumChannels> ccMap_;
+
+    // CC soft-takeover (pickup) state (audio-thread only, no allocs).
+    void resetPickupAll();
+    bool isSlotLfoLocked(int ch, bool isTrackFx, int slot) const;
+    std::atomic<bool> ccPickup_{false};
+    std::atomic<uint32_t> pickupBlockedSeq_{0};
+    std::array<std::array<bool, 16>, kNumChannels> paramLatched_{};
+    std::array<std::array<bool, 8>, kNumChannels> arpLatched_{};
+    std::array<std::array<bool, 8>, kNumTracks> trackLatched_{};
+    std::array<bool, 16> masterLatched_{};
+    std::array<std::array<bool, 128>, kNumChannels> hasLastCc_{};
+    std::array<std::array<float, 128>, kNumChannels> lastCcSeen_{};  // custom CC per slot (-1 = default)
     bool verbose_ = false;
     std::array<std::array<std::atomic<float>, 16>, kNumChannels> paramMirror_;
-    std::array<std::atomic<float>, 8> fxMirror_;
+    std::array<std::array<std::atomic<float>, 8>, kNumChannels> arpMirror_;
+    std::array<std::array<std::atomic<float>, 8>, kNumTracks> trackMirror_;
     std::array<std::atomic<float>, 16> masterMirror_;
     std::atomic<int> masterScSource_{0};
+
+    // Dual LFO mirror + lock + non-destructive base tracking.
+    std::array<std::array<std::atomic<float>, 16>, kNumChannels> lfoMirror_;
+    std::atomic<bool> lfoCcLock_{false};
+    std::atomic<uint32_t> lfoLockBlockedSeq_{0};
+    std::atomic<int> lfoCcSlot_{-1};
+    std::atomic<uint32_t> lfoCcSeq_{0};
+    float baseParam_[kNumChannels][16]{};
+    float baseTrack_[kNumTracks][8]{};
+    uint16_t prevSynthModMask_[kNumChannels]{};
+    uint8_t prevTrackModMask_[kNumTracks]{};
+
+    // Recording / visualizer taps (pre-allocated; never allocate in render()).
+    SpscRingBuffer<StereoFrame> recBuf_{262144};      // ~5.46 s @ 48 kHz
+    SpscRingBuffer<StereoFrame> vizAudioBuf_{4096};
+    SpscRingBuffer<VizNoteEvent> vizNoteBuf_{256};
+    std::atomic<bool> recActive_{false};
+    std::atomic<uint64_t> recFrames_{0};
+    std::atomic<uint64_t> recDroppedFrames_{0};
 };
 
 }  // namespace expander

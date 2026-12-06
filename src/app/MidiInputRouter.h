@@ -3,6 +3,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include "MidiRingBuffer.h"
@@ -46,6 +47,7 @@ private:
     std::string deviceId_;
     std::string selectedName_;
     static std::atomic<bool> verbose_;
+    std::atomic<int64_t> openMs_{0};  // steady-clock ms when the port opened (CC settle guard)
     int64_t lastClockMs_ = 0;
     double clockIntervalMs_ = 0.0;
 };
