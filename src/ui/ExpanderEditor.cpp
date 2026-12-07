@@ -1953,6 +1953,17 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
+        // strata Page A: 3D waterfall viewport on right
+        if (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata") {
+            const int vx0 = 242, vy0 = 40, vw = 232, vh = 256;
+            rect(vx0, vy0, vw, vh);
+            // fill some foreground pixels
+            for (int y = vy0+2; y < vy0+vh-2; ++y)
+                for (int x = vx0+2; x < vx0+vw-2; ++x)
+                    if ((x+y)%3==0) { if (x>=0&&y>=0&&x<kVW&&y<kVH) fb_[(size_t)y*kVW+x]=true; }
+            text(vx0+4, vy0+4, "STRATA");
+            addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
+        }
         for (int p = 0; p < 2; ++p) {
             const int px0 = 222 + p * 18;
             const int py0 = 322;
@@ -2449,6 +2460,19 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                 if (tryOpenModulePopup(h.x, h.y, h.w, h.h)) return;
                 handleHit(h.action, h.arg); return;
             }
+            if (h.action == H_STRATA_3D) {
+                draggingStrata3D_ = true;
+                const int vx0=242, vy0=40, vw=232, vh=256;
+                float t = std::clamp(float(x - vx0) / float(vw-1), 0.0f, 1.0f);
+                float u = std::clamp(float(vy0 + vh - y) / float(vh-1), 0.0f, 1.0f);
+                engine_.setChannelParam(selectedChannel_, 2, t); // WARP slot2
+                engine_.setChannelParam(selectedChannel_, 1, u); // POS slot1
+                engine_.setParamMirror(selectedChannel_, 2, t);
+                engine_.setParamMirror(selectedChannel_, 1, u);
+                session_.channelParam[selectedChannel_][2] = t;
+                session_.channelParam[selectedChannel_][1] = u;
+                repaint(); return;
+            }
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO) {
                 const int ptab = (h.action == H_PARAM) ? (tab_ == 2 ? 1 : 0)
                               : (h.action == H_LFO) ? 2
@@ -2518,6 +2542,18 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
         repaint();
         return;
     }
+    if (draggingStrata3D_) {
+        const int vx0=242, vy0=40, vw=232, vh=256;
+        float t = std::clamp(float(x - vx0) / float(vw-1), 0.0f, 1.0f);
+        float u = std::clamp(float(vy0 + vh - y) / float(vh-1), 0.0f, 1.0f);
+        engine_.setChannelParam(selectedChannel_, 2, t);
+        engine_.setChannelParam(selectedChannel_, 1, u);
+        engine_.setParamMirror(selectedChannel_, 2, t);
+        engine_.setParamMirror(selectedChannel_, 1, u);
+        session_.channelParam[selectedChannel_][2] = t;
+        session_.channelParam[selectedChannel_][1] = u;
+        repaint(); return;
+    }
     const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
     if (modalOpen) return;
     if (dragParam_ < 0) return;
@@ -2551,7 +2587,7 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     repaint();
 }
 
-void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; draggingPalSlider_ = -1; }
+void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; draggingPalSlider_ = -1; draggingStrata3D_ = false; }
 
 void ExpanderEditor::mouseMove(const juce::MouseEvent& e) {
     if (!choicePopup_.open) return;

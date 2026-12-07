@@ -208,6 +208,7 @@ private:
     bool optModal_ = false;
     bool palModal_ = false;
     int draggingPalSlider_ = -1;
+    bool draggingStrata3D_ = false;
     int editingHexTarget_ = 0; // 0 none, 1 BG, 2 FG
     std::shared_ptr<juce::FileChooser> activeFileChooser_;
     int optCursor_ = 0;
@@ -251,7 +252,7 @@ private:
         H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_MODAL_BG, H_DEVICE, H_MAP,
         H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
-        H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO,
+        H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO, H_STRATA_3D,
         H_POPUP, H_POPUPITEM
     };
 

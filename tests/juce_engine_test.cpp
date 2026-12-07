@@ -975,6 +975,44 @@ int main() {
         CHECK(any);
     }
 
+    // ---- strata 3D page A ----
+    {
+        MidiRingBuffer mr(4096); MidiInputRouter r; r.bindRing(mr);
+        AudioEngine eng; eng.prepare(48000.0,256);
+        Session sess; sess.reset();
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        } audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, r, rec);
+        ed.setSize(960, 912);
+        eng.setModule(0, createModule("strata"));
+        sess.channelModule[0]="strata";
+        ed.debugConfigure(1, 0, 0, 0, "strata");
+        juce::Image img(juce::Image::RGB,960,912,false);
+        juce::Graphics g(img);
+        ed.paint(g);
+        // count foreground pixels in viewport (virtual 242..474, 40..296) -> window 484..948, 80..592
+        int cnt=0;
+        for (int y=80; y<592; ++y)
+            for (int x=484; x<948; ++x)
+                if (img.getPixelAt(x,y).getBrightness() > 0.5f) ++cnt;
+        CHECK(cnt > 100);
+        // drag inside viewport
+        float beforePos = sess.channelParam[0][1];
+        float beforeWarp = sess.channelParam[0][2];
+        ed.debugMouseDown(242+116, 40+128); // window 484+? actually virtual->window 2x: 484+232=716? use virtual center 358,168 -> window 716,336
+        // use virtual coords via debugMouseDown which takes virtual
+        ed.debugMouseDown(358, 168);
+        CHECK(sess.channelParam[0][1] != beforePos || sess.channelParam[0][2] != beforeWarp);
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;
