@@ -2362,15 +2362,49 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
             if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
                 if (h.action == H_MODAL_BG) {
                     if (palModal_ && editingHexTarget_ != 0) { editingHexTarget_ = 0; repaint(); return; }
-                    // clicking outside modal box closes
                     const int bx=20,by=42,bw=440,bh=276;
                     if (x < bx || x >= bx+bw || y < by || y >= by+bh) { if (palModal_) palModal_=false; if (optModal_) optModal_=false; repaint(); }
                     return;
                 }
-                handleHit(h.action, h.arg);
                 if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
                     draggingPalSlider_ = h.arg;
+                    const int sx = 20 + 60, sw = 160;
+                    float t = std::clamp(float(x - sx) / float(std::max(1, sw - 1)), 0.0f, 1.0f);
+                    int v = int(std::lround(t * 255.0f));
+                    if (h.arg < 3) {
+                        juce::Colour c = juce::Colour::fromString(juce::String(session_.customBg));
+                        int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+                        rgb[h.arg] = v;
+                        session_.customBg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+                    } else {
+                        juce::Colour c = juce::Colour::fromString(juce::String(session_.customFg));
+                        int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+                        rgb[h.arg-3] = v;
+                        session_.customFg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+                    }
+                    session_.palette = 16;
+                    repaint();
+                    return;
                 }
+                if (h.action == H_PAL && (h.arg == -5 || h.arg == -6)) {
+                    editingHexTarget_ = (h.arg == -5) ? 1 : 2;
+                    repaint();
+                    return;
+                }
+                if (h.action == H_PAL && h.arg == -4) {
+                    std::swap(session_.customBg, session_.customFg);
+                    repaint();
+                    return;
+                }
+                if (h.action == H_PAL && (h.arg == -2 || h.arg == -3)) {
+                    session_.palette = (session_.palette + (h.arg==-2 ? 15 : 1)) % 17;
+                    repaint();
+                    return;
+                }
+                if (h.action == H_PAL && h.arg == -1) {
+                    palModal_ = false; repaint(); return;
+                }
+                handleHit(h.action, h.arg);
                 repaint();
                 return;
             }
