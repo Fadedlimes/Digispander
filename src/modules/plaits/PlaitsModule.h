@@ -39,6 +39,7 @@ private:
     bool voiceActive_[kVoices] = {};
     int voiceAge_[kVoices] = {};
     int nextVoice_ = 0;
+    int note_ = 60;
 
     double sr_ = 48000.0;
     std::vector<float> outBuf_, auxBuf_;

@@ -64,6 +64,7 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
             nextVoice_ = (nextVoice_+1)%kVoices;
             voiceActive_[v]=true;
             voiceAge_[v]=0;
+            note_ = events[i].a;
             // store note? We'll render with note 60? Need per-voice note. We'll use a simple array.
         }
     }
@@ -72,7 +73,7 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
     for (int v=0; v<kVoices; ++v) {
         if (!voiceActive_[v]) continue;
         plaits::Patch p;
-        p.note = 60.0f;
+        p.note = (float)note_ + (float)normToValue(specs_[7], norm_[7]);
         p.harmonics = static_cast<float>(norm_[1]);
         p.timbre = static_cast<float>(norm_[2]);
         p.morph = static_cast<float>(norm_[3]);

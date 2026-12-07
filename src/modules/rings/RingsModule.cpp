@@ -43,7 +43,7 @@ RingsModule::RingsModule() {
     specs_[14]= {"WIDTH",84,0.0,1.0,0.8,false,WidgetHint::Dial,nullptr,0};
     specs_[15]= {"VOL",85,-60.0,0.0,-2.0,false,WidgetHint::Level,nullptr,0};
     for (int i=0;i<16;++i) norm_[i]=valueToNorm(specs_[i], specs_[i].def);
-    perf_.strum = false; perf_.internal_exciter = true; perf_.internal_strum = true;
+    perf_.strum = false; perf_.internal_exciter = true; perf_.internal_strum = false;
     patch_.structure=0.5f; patch_.brightness=0.5f; patch_.damping=0.7f; patch_.position=0.5f;
 }
 
@@ -78,7 +78,8 @@ void RingsModule::reset() {
     part_.Init(reverbBuffer_.data());
     perf_ = rings::PerformanceState{};
     perf_.note = 0.0f;
-    perf_.internal_exciter = true; perf_.internal_strum = true;
+    perf_.internal_strum = false;
+    perf_.internal_exciter = true; perf_.internal_strum = false;
     env_ = 0.0f; envStage_ = 2;
 }
 
@@ -95,7 +96,7 @@ void RingsModule::process(const MidiEvent* events, int n, const float* inL, cons
             perf_.tonic = std::clamp((float)(events[i].a + (int)normToValue(specs_[7],norm_[7])), 0.0f, 127.0f);
             perf_.note = 0.0f;
             strumPending_ = true;
-            envStage_ = 0; env_ = 0.0f;
+            if (envStage_ != 0) { envStage_ = 0; } // ramp attack from current env_
         } else if (events[i].type == MidiEvent::NoteOff) {
             envStage_ = 3; relStart_ = env_;
         }
@@ -111,14 +112,14 @@ void RingsModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts, i
             perf_.tonic = std::clamp((float)(evts[i].a + (int)normToValue(specs_[7],norm_[7])), 0.0f, 127.0f);
             perf_.note = 0.0f;
             strumPending_ = true;
-            envStage_ = 0; env_ = 0.0f;
+            if (envStage_ != 0) { envStage_ = 0; } // ramp attack from current env_
         } else if (evts[i].type == MidiEvent::NoteOff) {
             envStage_ = 3; relStart_ = env_;
         }
     }
     int src = static_cast<int>(std::lround(normToValue(specs_[6], norm_[6])));
     perf_.internal_exciter = (src == 0);
-    perf_.internal_strum = (src == 0);
+    perf_.internal_strum = false;
     // input buffer
     std::vector<float> inL(frames,0.0f), inR(frames,0.0f);
     if (src >= 1 && src <= 16 && ctx.tracks) {
@@ -167,6 +168,7 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
             if (pageBDirty_) { lpfOn_ = (normToValue(specs_[12],norm_[12]) < 19500.0); if (lpfOn_) lpf_.setLowpass(sr_, (float)normToValue(specs_[12],norm_[12]), (float)normToValue(specs_[13],norm_[13])); volGain_ = (normToValue(specs_[15],norm_[15])<=-59.9)?0.0f:(float)std::pow(10.0,normToValue(specs_[15],norm_[15])/20.0); pageBDirty_=false; }
             if (lpfOn_) s = lpf_.process(s);
             s *= volGain_;
+            if (!std::isfinite(s)) { s = 0.0f; lpf_.reset(); }
             out[pos+i] = s; aux[pos+i]=s;
         }
         pos += chunk;

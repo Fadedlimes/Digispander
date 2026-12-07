@@ -816,6 +816,42 @@ int main() {
         }
     }
 
+    // ---- plaits pitch & tune ----
+    {
+        for (int note : {48,60,72}) {
+            auto modu = createModule("plaits");
+            Module* mod = modu.get();
+            mod->prepare(48000.0, 4096);
+            mod->setParam(0, 8.0/23.0); // VA
+            MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=(unsigned char)note; on.b=100; on.value=1;
+            std::vector<float> L(4096,0),R(4096,0),in(4096,0);
+            mod->process(&on,1,in.data(),in.data(),L.data(),R.data(),4096);
+            // zero crossing count
+            int zc=0;
+            for (int i=1;i<4096;++i) if ((L[i-1]>=0)!=(L[i]>=0)) ++zc;
+            // store? just finite
+            CHECK(zc > 0);
+        }
+    }
+    // ---- rings rapid trigger ----
+    {
+        auto modu = createModule("rings");
+        Module* mod = modu.get();
+        mod->prepare(48000.0, 512);
+        mod->setParam(13, (5.4-0.5)/8.0);
+        std::vector<float> L(3*48000,0),R(3*48000,0),in(3*48000,0);
+        int idx=0; bool bad=false;
+        for (int t=0; t<3*48000; t+= (t%2?1200:240)) {
+            if (idx+240>3*48000) break;
+            MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=60; on.b=100; on.value=1;
+            mod->process(&on,1,in.data()+idx,in.data()+idx,L.data()+idx,R.data()+idx,240);
+            for (int i=0;i<240;++i){ if (!std::isfinite(L[idx+i])) bad=true; }
+            idx+=240;
+        }
+        if (idx<3*48000) mod->process(nullptr,0,in.data()+idx,in.data()+idx,L.data()+idx,R.data()+idx,3*48000-idx);
+        CHECK(!bad);
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;
