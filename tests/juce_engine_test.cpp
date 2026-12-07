@@ -701,7 +701,7 @@ int main() {
     }
     // (d) dropdown lists 9 modules (already dynamic via moduleIds size)
     {
-        CHECK(moduleIds().size() == 11);
+        CHECK(moduleIds().size() == 12);
     }
 
     // ---- rings (RingsModule) ----

@@ -59,6 +59,8 @@ add_library(expander_core STATIC
     src/modules/monobox/MonoBoxModule.cpp
     src/modules/rings/RingsModule.cpp
     src/modules/plaits/PlaitsModule.cpp
+    src/modules/strata/StrataModule.cpp
+    src/modules/strata/WavetableBank.cpp
     third_party/mutable_plaits/plaits/resources.cc
     third_party/mutable_plaits/plaits/dsp/voice.cc
     third_party/mutable_plaits/plaits/dsp/chords/chord_bank.cc
@@ -122,6 +124,7 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/monobox
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/rings
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/plaits
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/strata
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
