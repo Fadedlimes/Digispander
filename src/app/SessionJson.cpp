@@ -1,4 +1,5 @@
 #include "SessionJson.h"
+#include <juce_graphics/juce_graphics.h>
 
 #include "ModuleRegistry.h"
 #include "ParameterMap.h"
@@ -232,6 +233,14 @@ Session SessionJson::fromVar(const juce::var& v) {
     if (obj->hasProperty("palette")) s.palette = obj->getProperty("palette");
     if (obj->hasProperty("customBg")) s.customBg = obj->getProperty("customBg").toString().toStdString();
     if (obj->hasProperty("customFg")) s.customFg = obj->getProperty("customFg").toString().toStdString();
+    // Anti-brick guard
+    if (s.palette == 16) {
+        auto luma=[&](const std::string& hex){ juce::Colour c=juce::Colour::fromString(juce::String(hex)); return 0.299f*c.getRed()+0.587f*c.getGreen()+0.114f*c.getBlue(); };
+        juce::Colour cb=juce::Colour::fromString(juce::String(s.customBg)), cf=juce::Colour::fromString(juce::String(s.customFg));
+        if (cb==cf || std::fabs(luma(s.customBg)-luma(s.customFg)) < 24.0f) {
+            s.palette = 0; s.customBg = "#0A0E14"; s.customFg = "#73D0FF";
+        }
+    }
     if (obj->hasProperty("recordingsDir")) s.recordingsDir = obj->getProperty("recordingsDir").toString().toStdString();
     if (obj->hasProperty("wavetablesDir")) s.wavetablesDir = obj->getProperty("wavetablesDir").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");

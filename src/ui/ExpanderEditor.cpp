@@ -505,7 +505,7 @@ void ExpanderEditor::drawOptModal() {
             cx += 6;
         }
     };
-    const int bx = 30, by = 60, bw = 420, bh = 220;
+    const int bx = 8, by = 14, bw = 464, bh = 320;
     shadow(bx, by, bw, bh);
     chamfer(bx, by, bw, bh);
     clearBox(bx + 1, by + 1, bw - 2, bh - 2);
@@ -1393,10 +1393,21 @@ void ExpanderEditor::present(juce::Graphics& g) {
         {0,0,0, 255,255,255},      // MONO
         {10,14,20, 115,208,255},   // CUSTOM (overridden below)
     };
-    const int pal = std::clamp(session_.palette, 0, 15);
+    int pal = session_.palette;
+    if (pal < 0 || pal > 16) pal = 0;
+    if (pal == 16) {
+        juce::Colour cb = juce::Colour::fromString(juce::String(session_.customBg));
+        juce::Colour cf = juce::Colour::fromString(juce::String(session_.customFg));
+        auto luma=[&](juce::Colour c){ return 0.299f*c.getRed()+0.587f*c.getGreen()+0.114f*c.getBlue(); };
+        if (cb == cf || std::fabs(luma(cb)-luma(cf)) < 24.0f) {
+            session_.palette = 0; pal = 0;
+            session_.customBg = "#0A0E14"; session_.customFg = "#73D0FF";
+        }
+    }
+    if (pal > 15) pal = 15;
     juce::uint8 bgc[3] = {kPal[pal][0], kPal[pal][1], kPal[pal][2]};
     juce::uint8 fgc[3] = {kPal[pal][3], kPal[pal][4], kPal[pal][5]};
-    if (pal == 15) {  // CUSTOM: read hex from session
+    if (session_.palette == 16) {  // CUSTOM: read hex from session
         const juce::Colour cb = juce::Colour::fromString(juce::String(session_.customBg));
         const juce::Colour cf = juce::Colour::fromString(juce::String(session_.customFg));
         bgc[0] = static_cast<juce::uint8>(cb.getRed()); bgc[1] = static_cast<juce::uint8>(cb.getGreen()); bgc[2] = static_cast<juce::uint8>(cb.getBlue());
@@ -1559,8 +1570,8 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     // [OPT] options modal captures all keys while open.
     if (optModal_) {
         if (kc == juce::KeyPress::escapeKey) { optModal_ = false; repaint(); return true; }
-        if (kc == juce::KeyPress::upKey) { optCursor_ = (optCursor_ + 5) % 6; repaint(); return true; }
-        if (kc == juce::KeyPress::downKey) { optCursor_ = (optCursor_ + 1) % 6; repaint(); return true; }
+        if (kc == juce::KeyPress::upKey) { optCursor_ = (optCursor_ + 9) % 10; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { optCursor_ = (optCursor_ + 1) % 10; repaint(); return true; }
         if (kc == juce::KeyPress::returnKey || kc == ' ') {
             const int i = optCursor_;
             switch (i) {
