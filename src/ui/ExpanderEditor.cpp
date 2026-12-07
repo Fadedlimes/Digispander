@@ -2061,14 +2061,20 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     prevY = y;
                 }
                 if (s == activeSlice) {
-                    // highlight ridge
+                    // highlight: double-thick ridge
                     for (int dx=0; dx<174; ++dx) {
                         int x = x0 + dx;
                         if (x>=0 && x<kVW) {
                             int yy = std::clamp(baseY, vy0+2, vy0+vh-3);
                             if (yy>=0 && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
+                            if (yy-1>=0 && yy-1<kVH) fb_[(size_t)(yy-1)*kVW+x] = true;
                         }
                     }
+                    // left arrow
+                    int ax = x0 - 6, ay = baseY;
+                    if (ax>=0 && ay>=0 && ax<kVW && ay<kVH) fb_[(size_t)ay*kVW+ax] = true;
+                    if (ax+1>=0 && ay-1>=0 && ax+1<kVW && ay-1<kVH) fb_[(size_t)(ay-1)*kVW+(ax+1)] = true;
+                    if (ax+1>=0 && ay+1>=0 && ax+1<kVW && ay+1<kVH) fb_[(size_t)(ay+1)*kVW+(ax+1)] = true;
                 }
             }
             text(vx0+4, vy0+4, "STRATA");
