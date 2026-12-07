@@ -450,6 +450,7 @@ void ExpanderEditor::drawPalModal() {
     shadow(bx,by,bw,bh);
     chamfer(bx,by,bw,bh);
     clearBox(bx+1,by+1,bw-2,bh-2);
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0); // swallow
     T(bx+9,by+8,"PALETTE",true);
     T(bx+9,by+18,"ESC:CLOSE  SWAP:BG<->FG",true);
     // preset selector
