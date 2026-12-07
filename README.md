@@ -102,3 +102,10 @@ Override with `-DEXPANDER_SIMPLE303_DIR=...`, `-DEXPANDER_SIMPLE606_DIR=...`,
 - [docs/MODULE_AUTHORING.md](docs/MODULE_AUTHORING.md) - writing a new module
 - [docs/PLUGINS.md](docs/PLUGINS.md) - runtime-loadable module plugins
 - [docs/DIGIKIT_BRIDGE.md](docs/DIGIKIT_BRIDGE.md) - proposed Digikit Enhanced Mode
+
+## Licensing & Open Source Parity
+
+- **Digispander Source Code & Core DSP (`expander_core`):** Released under the **MIT License**. You are free to reuse, modify, port to embedded microcontrollers (Daisy/Teensy), or adapt the sound engines into your own projects.
+- **Third-Party DSP:** Vendored DSP from Mutable Instruments (`rings`, `plaits`), OP-XY-MNMD (`thump`, `alloy`, `monobox`), and Open303 (`tb303`) are licensed under their respective MIT licenses (see `THIRD_PARTY_NOTICES.md`).
+- **Compiled Application Binary:** The standalone desktop application links against the JUCE framework under the **GNU General Public License v3 (GPLv3)**.
+- **Trademarks:** Digitakt, Syntakt, Digitone, Machinedrum, and Monomachine are registered trademarks of Elektron Music Machines MAV AB. Digispander is an independent open-source project and is not affiliated with or endorsed by Elektron.
