@@ -36,10 +36,10 @@ RingsModule::RingsModule() {
     specs_[7] = {"TUNE",23,-24.0,24.0,0.0,true,WidgetHint::Bipolar,nullptr,0};
     specs_[8] = {"ATK",78,0.001,2.0,0.001,false,WidgetHint::Envelope,nullptr,0};
     specs_[9] = {"DEC",79,0.01,4.0,1.5,false,WidgetHint::Envelope,nullptr,0};
-    specs_[10]= {"SUS",80,0.0,1.0,1.0,false,WidgetHint::Dial,nullptr,0};
+    specs_[10]= {"SUS",80,0.0,1.0,1.0,false,WidgetHint::Envelope,nullptr,0};
     specs_[11]= {"REL",81,0.005,5.0,2.5,false,WidgetHint::Envelope,nullptr,0};
     specs_[12]= {"CUTOFF",82,40.0,20000.0,20000.0,false,WidgetHint::Filter,nullptr,0};
-    specs_[13]= {"RESO",83,0.5,8.5,0.7,false,WidgetHint::Dial,nullptr,0};
+    specs_[13]= {"RESO",83,0.5,8.5,0.7,false,WidgetHint::Filter,nullptr,0};
     specs_[14]= {"WIDTH",84,0.0,1.0,0.8,false,WidgetHint::Dial,nullptr,0};
     specs_[15]= {"VOL",85,-60.0,0.0,-2.0,false,WidgetHint::Level,nullptr,0};
     for (int i=0;i<16;++i) norm_[i]=valueToNorm(specs_[i], specs_[i].def);

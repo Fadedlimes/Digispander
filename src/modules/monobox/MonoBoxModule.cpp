@@ -21,10 +21,10 @@ std::array<ParamSpec, 16> buildSpecs(const char* const* names) {
         s[static_cast<size_t>(1+i)] = {kP[i], 17+i, 0.0, 127.0, static_cast<double>(sidDef[i]), false, WidgetHint::Dial, nullptr, 0};
     s[8]  = {"ATK",    24, 0.002, 2.5, 0.005, false, WidgetHint::Envelope, nullptr, 0};
     s[9]  = {"DEC",    25, 0.01,  3.0, 0.35,  false, WidgetHint::Envelope, nullptr, 0};
-    s[10] = {"SUS",    26, 0.0,   1.0, 0.7,   false, WidgetHint::Dial,     nullptr, 0};
+    s[10] = {"SUS",    26, 0.0,   1.0, 0.7,   false, WidgetHint::Envelope, nullptr, 0};
     s[11] = {"REL",    27, 0.005, 4.0, 0.15,  false, WidgetHint::Envelope, nullptr, 0};
     s[12] = {"CUTOFF", 28, 40.0,  18000.0, 18000.0, false, WidgetHint::Filter, nullptr, 0};
-    s[13] = {"RESO",   29, 0.5,   8.5, 0.7,   false, WidgetHint::Dial,     nullptr, 0};
+    s[13] = {"RESO",   29, 0.5,   8.5, 0.7,   false, WidgetHint::Filter,   nullptr, 0};
     s[14] = {"GLIDE",  30, 0.0,   0.5, 0.0,   false, WidgetHint::Dial,     nullptr, 0};
     s[15] = {"VOL",    31, -60.0, 0.0, -4.0,  false, WidgetHint::Level,    nullptr, 0};
     return s;
