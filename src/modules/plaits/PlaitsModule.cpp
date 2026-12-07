@@ -80,11 +80,11 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
         p.frequency_modulation_amount = static_cast<float>(norm_[14]);
         p.timbre_modulation_amount = 0.0f;
         p.morph_modulation_amount = 0.0f;
-        p.engine = (float)norm_[0];
+        p.engine = (float)choiceIndex(24, norm_[0]);
         p.decay = static_cast<float>(norm_[4]);
         p.lpg_colour = static_cast<float>(norm_[5]);
         plaits::Modulations m;
-        m.engine = (float)norm_[0];
+        m.engine = 0.0f;
         m.note = 0.0f;
         m.frequency = 0.0f;
         m.harmonics = 0.0f;
