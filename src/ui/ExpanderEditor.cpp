@@ -1917,11 +1917,53 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         const int mSlot = (mod != nullptr) ? mod->machineChoiceParamIndex() : -1;
         const int mChoice = currentMachineChoice();
         const bool strataPageA = (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata");
+        if (strataPageA) {
+            // Left 2x4 compact controls
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 2, row = i / 2;
+                const int cx = 6 + col * 116;
+                const int cy = bodyY + row * 66;
+                const int idx = i;
+                const ParamSpec* ps = (mod != nullptr && idx < mod->numParams()) ? &mod->params()[idx] : nullptr;
+                float v = 0.0f;
+                if (mod != nullptr) {
+                    v = engine_.paramMirror(selectedChannel_, idx);
+                    if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)]);
+                }
+                // name left + readout right
+                const char* nm = ps ? ps->name : "----";
+                text(cx, cy, nm);
+                juce::String ro = ps ? valueReadout(*ps, v) : juce::String("--");
+                text(cx + 70, cy, ro);
+                // compact control
+                if (i == 0) {
+                    drawChoiceLabel(cx, cy + 10, 110, 32, ps ? choiceLabel(*ps, v) : juce::String("--"));
+                } else {
+                    rect(cx, cy + 10, 110, 32);
+                    bool unipolar = (i==1||i==3||i==4||i==5);
+                    if (unipolar) {
+                        int fill = (int)(v * 106);
+                        for (int yy = cy+12; yy < cy+40; ++yy)
+                            for (int xx = cx+2; xx < cx+2+fill; ++xx)
+                                if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx] = true;
+                    } else {
+                        int center = cx + 55;
+                        vline(center, cy+12, 28);
+                        int ext = (int)(v * 53);
+                        if (ext >= 0) for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center; xx < center+ext; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
+                        else for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center+ext; xx < center; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
+                    }
+                }
+                text(cx, cy + 45, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
+                text(cx + 70, cy + 45, (focusLevel_==1 && gridRow_==row && gridCol_==col) ? "FC" : "");
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(cx + 44, cy + 55, 12, 4);
+                addHit(cx, cy + 10, 110, 32, H_PARAM, idx);
+            }
+        } else {
         for (int i = 0; i < 8; ++i) {
-            const int col = strataPageA ? (i % 2) : (i % 4);
-            const int row = strataPageA ? (i / 2) : (i / 4);
-            const int x = strataPageA ? (6 + col * 116) : (6 + col * 118);
-            const int y = strataPageA ? (bodyY + row * 66) : (bodyY + row * 126);
+            const int col = i % 4, row = i / 4;
+            const int x = 6 + col * 118;
+            const int y = bodyY + row * 126;
             const int idx = page_ * 8 + i;
             const ParamSpec* ps = (mod != nullptr && idx < mod->numParams()) ? &mod->params()[idx] : nullptr;
             const bool md = (mSlot >= 0);
@@ -1956,6 +1998,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
+        }
         // strata Page A: 3D waterfall viewport on right
         if (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata") {
             const int vx0 = 242, vy0 = 40, vw = 232, vh = 256;
@@ -1978,6 +2021,39 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                             for (int yy = a; yy <= b; ++yy) if (yy < hz && x>=0 && yy>=0 && x<kVW && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
                         }
                         if (x>=0 && y>=0 && x<kVW && y<kVH) fb_[(size_t)y*kVW+x] = true;
+                        hz = y;
+                    }
+                    prevY = y;
+                }
+            }
+            text(vx0+4, vy0+4, "STRATA");
+            addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
+        }
+        // 3D waterfall viewport for strata
+        if (strataPageA) {
+            const int vx0=242, vy0=40, vw=232, vh=256;
+            rect(vx0, vy0, vw, vh);
+            std::array<int, 232> horizon;
+            horizon.fill(vy0+vh-2);
+            for (int s=0; s<18; ++s) {
+                float t = (float)s / 17.0f;
+                int x0 = 250 + (int)(t*42);
+                int baseY = 268 - (int)(t*184);
+                float amp = 22.0f * (1.0f - 0.15f*t);
+                int prevY = -1;
+                for (int dx=0; dx<174; ++dx) {
+                    float phase = (float)dx / 174.0f * 6.2831853f * 1.25f;
+                    int y = (int)(baseY - sinf(phase) * amp);
+                    y = std::clamp(y, vy0+2, vy0+vh-3);
+                    int x = x0 + dx;
+                    if (x < vx0+2 || x >= vx0+vw-2) continue;
+                    int& hz = horizon[x - (vx0+2)];
+                    if (y < hz) {
+                        if (prevY >= 0) {
+                            int a=std::min(prevY,y), b=std::max(prevY,y);
+                            for (int yy=a; yy<=b; ++yy) if (yy<hz && x>=0 && yy>=0 && x<kVW && yy<kVH) fb_[(size_t)yy*kVW+x]=true;
+                        }
+                        if (x>=0 && y>=0 && x<kVW && y<kVH) fb_[(size_t)y*kVW+x]=true;
                         hz = y;
                     }
                     prevY = y;
@@ -2579,7 +2655,15 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
     if (modalOpen) return;
     if (dragParam_ < 0) return;
-    const float v = std::clamp(static_cast<float>(x - (4 + (dragParam_ % 4) * 79)) / 72.0f, 0.0f, 1.0f);
+    float baseX = 4.0f + (dragParam_ % 4) * 79.0f;
+    float span = 72.0f;
+    const Module* mm = engine_.module(selectedChannel_);
+    if (mm != nullptr && std::string(mm->id()) == "strata" && tab_ == 1 && page_ == 0) {
+        const int col = dragParam_ % 2;
+        baseX = 6.0f + col * 116.0f;
+        span = 110.0f;
+    }
+    const float v = std::clamp(static_cast<float>(x - baseX) / span, 0.0f, 1.0f);
     if (dragKind_ == 1 && (tab_ == 1 || tab_ == 2)) {
         if (tab_ == 1) {
             const Module* m = engine_.module(selectedChannel_);
