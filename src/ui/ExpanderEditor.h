@@ -202,6 +202,8 @@ private:
     // [OPT] options modal + LFO tab.
     bool optModal_ = false;
     bool palModal_ = false;
+    int editingHexTarget_ = 0; // 0 none, 1 BG, 2 FG
+    std::shared_ptr<juce::FileChooser> activeFileChooser_;
     int optCursor_ = 0;
     int lfoPage_ = 0;
     uint32_t lastLfoCcSeq_ = 0;

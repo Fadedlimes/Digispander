@@ -20,6 +20,7 @@ public:
 
     // Starts recording.  Returns false (with statusMessage() set) on I/O error.
     bool start();
+    void setRecordingsDir(const juce::File& d) { recordingsDir_ = d; }
     // Stops recording, drains the tail, and finalizes a valid WAV header.
     void stop();
 

@@ -236,6 +236,31 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PKP: engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); break;
         case H_OPT:
             if (arg >= 0) {
+                if (arg == 6) { // REC DIR async
+                    activeFileChooser_ = std::make_shared<juce::FileChooser>("Select Recordings Directory", juce::File(), "*");
+                    juce::Component::SafePointer<ExpanderEditor> safe(this);
+                    activeFileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe](const juce::FileChooser& fc) {
+                        if (safe == nullptr) return;
+                        auto res = fc.getResult();
+                        if (res != juce::File()) safe->session_.recordingsDir = res.getFullPathName().toStdString();
+                        safe->repaint();
+                    });
+                    return;
+                }
+                if (arg == 7) { // WT DIR async
+                    activeFileChooser_ = std::make_shared<juce::FileChooser>("Select Wavetables Directory", juce::File(), "*");
+                    juce::Component::SafePointer<ExpanderEditor> safe(this);
+                    activeFileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe](const juce::FileChooser& fc) {
+                        if (safe == nullptr) return;
+                        auto res = fc.getResult();
+                        if (res != juce::File()) safe->session_.wavetablesDir = res.getFullPathName().toStdString();
+                        safe->repaint();
+                    });
+                    return;
+                }
+                if (arg == 8) { palModal_ = true; repaint(); return; }
+                if (arg == 106) { session_.recordingsDir.clear(); repaint(); return; }
+                if (arg == 107) { session_.wavetablesDir.clear(); repaint(); return; }
                 switch (arg) {
                     case 0: engine_.setLfoCcLock(!engine_.lfoCcLock()); session_.lfoCcLock = engine_.lfoCcLock(); break;
                     case 1: engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); break;
@@ -251,7 +276,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_HELP: help_ = !help_; break;
         case H_REC:
             if (recorder_.isRecording()) recorder_.stop();
-            else recorder_.start();
+            else { recorder_.setRecordingsDir(session_.recordingsDir.empty() ? juce::File() : juce::File(juce::String(session_.recordingsDir))); recorder_.start(); }
             break;
         case H_VIZ_MODE: viz_.setMode(static_cast<VizMode>(arg)); break;
         case H_VIZ_AUTO: viz_.setAutoCycle(!viz_.autoCycle()); break;
@@ -415,37 +440,53 @@ void ExpanderEditor::deletePresetAt(int index) {
 }
 
 void ExpanderEditor::drawPalModal() {
-    const int bx = 20, by = 50, bw = 440, bh = 260;
-    shadow(bx, by, bw, bh);
-    chamfer(bx, by, bw, bh);
-    clearBox(bx + 1, by + 1, bw - 2, bh - 2);
-    // title
+    auto P = [&](int x, int y, bool on) { if (x>=0&&y>=0&&x<kVW&&y<kVH) fb_[(size_t)y*kVW+x]=on; };
+    auto R = [&](int x, int y, int w, int h, bool on) { for (int j=0;j<h;++j) for (int i=0;i<w;++i) P(x+i,y+j,on); };
     auto T = [&](int x, int y, const juce::String& str, bool on) {
-        int cx = x;
-        for (int i = 0; i < str.length(); ++i) {
-            const unsigned char* g = findGlyph(str[i]);
-            for (int r = 0; r < 8; ++r) for (int cb = 0; cb < 6; ++cb)
-                if (g[r] & (1 << (5 - cb))) { if (cx+cb>=0 && y+r>=0 && cx+cb<kVW && y+r<kVH) fb_[(size_t)(y+r)*kVW + (cx+cb)] = on; }
-            cx += 6;
-        }
+        int cx=x;
+        for (int i=0;i<str.length();++i){ const unsigned char* g=findGlyph(str[i]); for (int r=0;r<8;++r) for (int cb=0;cb<6;++cb) if (g[r]&(1<<(5-cb))) P(cx+cb,y+r,on); cx+=6; }
     };
-    T(bx + 9, by + 8, "PALETTE", true);
-    T(bx + 9, by + 18, "ESC:CLOSE  SWAP:BG<->FG", true);
+    const int bx=20, by=42, bw=440, bh=276;
+    shadow(bx,by,bw,bh);
+    chamfer(bx,by,bw,bh);
+    clearBox(bx+1,by+1,bw-2,bh-2);
+    T(bx+9,by+8,"PALETTE",true);
+    T(bx+9,by+18,"ESC:CLOSE  SWAP:BG<->FG",true);
     // preset selector
-    T(bx + 10, by + 36, "<", true);
-    juce::String name = (session_.palette >= 16) ? "16:CUSTOM" : juce::String(session_.palette);
-    T(bx + 24, by + 36, name, true);
-    T(bx + 120, by + 36, ">", true);
-    // BG/FG hex
-    T(bx + 10, by + 56, "BG " + juce::String(session_.customBg.c_str()), true);
-    T(bx + 10, by + 66, "FG " + juce::String(session_.customFg.c_str()), true);
+    T(bx+10,by+36,"<",true);
+    juce::String name = (session_.palette>=16) ? "16:CUSTOM" : juce::String(session_.palette);
+    T(bx+24,by+36,name,true);
+    T(bx+120,by+36,">",true);
+    addHit(bx+6,by+32,20,20,H_PAL,-2);
+    addHit(bx+110,by+32,20,20,H_PAL,-3);
+    // BG/FG hex boxes
+    T(bx+10,by+56, "BG " + juce::String(session_.customBg.c_str()), editingHexTarget_==1);
+    T(bx+10,by+66, "FG " + juce::String(session_.customFg.c_str()), editingHexTarget_==2);
+    addHit(bx+6,by+52,120,12,H_PAL,-5);
+    addHit(bx+6,by+62,120,12,H_PAL,-6);
+    // parse customBg/customFg
+    auto parseHex=[&](const std::string& s){ if (s.size()<7) return juce::Colour(0); return juce::Colour::fromString(juce::String(s)); };
+    juce::Colour cbg=parseHex(session_.customBg), cfg=parseHex(session_.customFg);
+    int bg[3]={cbg.getRed(),cbg.getGreen(),cbg.getBlue()};
+    int fg[3]={cfg.getRed(),cfg.getGreen(),cfg.getBlue()};
+    const char* labels[6]={"BG R","BG G","BG B","FG R","FG G","FG B"};
+    int* vals[6]={&bg[0],&bg[1],&bg[2],&fg[0],&fg[1],&fg[2]};
+    for (int i=0;i<6;++i) {
+        const int ry=by+80+i*22;
+        T(bx+10,ry,labels[i],true);
+        // slider bar
+        const int sx=bx+60, sw=260, sy=ry+2, sh=8;
+        R(sx,sy,sw,sh,false);
+        int vx = sx + (*vals[i])*sw/255;
+        R(vx-1,sy-1,3,sh+2,true);
+        T(sx+sw+6,ry,juce::String(*vals[i]),true);
+        addHit(sx,sy-2,sw,sh+4,H_PAL,i);
+    }
     // swap/close
-    T(bx + 10, by + bh - 20, "[SWAP]", true);
-    T(bx + 80, by + bh - 20, "[CLOSE]", true);
-    addHit(bx + 6, by + 32, 20, 20, H_PAL, -2); // <
-    addHit(bx + 110, by + 32, 20, 20, H_PAL, -3); // >
-    addHit(bx + 6, by + bh - 24, 60, 20, H_PAL, -4); // swap
-    addHit(bx + 76, by + bh - 24, 60, 20, H_PAL, -1); // close
+    T(bx+10,by+bh-20,"[SWAP]",true);
+    T(bx+80,by+bh-20,"[CLOSE]",true);
+    addHit(bx+6,by+bh-24,60,20,H_PAL,-4);
+    addHit(bx+76,by+bh-24,60,20,H_PAL,-1);
 }
 
 void ExpanderEditor::drawOptModal() {
@@ -470,9 +511,9 @@ void ExpanderEditor::drawOptModal() {
     clearBox(bx + 1, by + 1, bw - 2, bh - 2);
     T(bx + 9, by + 8, "OPTIONS", true);
     T(bx + 9, by + 18, "SPC/ENT:TOGGLE  ESC:CLOSE", true);
-    static const char* rows[6] = {"LFO CC LOCK", "CC PICKUP", "CC FOCUS", "CC BANK", "USB AUDIO", "AUTO FOLLOW"};
-    static const char* hints[6] = {"LOCK LFO TARGET FROM CC", "SOFT TAKEOVER VS DIRECT", "FOLLOW TAB VS SYNTH LOCK", "CC 70-85 VS CC 16-31", "SEND MIX TO OVERWITCH", "FOLLOW LAST MIDI CH"};
-    for (int i = 0; i < 6; ++i) {
+    static const char* rows[9] = {"LFO CC LOCK", "CC PICKUP", "CC FOCUS", "CC BANK", "USB AUDIO", "AUTO FOLLOW", "REC DIR", "WT DIR", "GUI COLORS"};
+    static const char* hints[9] = {"LOCK LFO TARGET FROM CC", "SOFT TAKEOVER VS DIRECT", "FOLLOW TAB VS SYNTH LOCK", "CC 70-85 VS CC 16-31", "SEND MIX TO OVERWITCH", "FOLLOW LAST MIDI CH", "RECORDINGS DIRECTORY", "WAVETABLES DIRECTORY", "OPEN PALETTE EDITOR"};
+    for (int i = 0; i < 9; ++i) {
         const int ry = by + 36 + i * 24;
         const bool sel = (i == optCursor_);
         if (sel) R(bx + 6, ry - 2, bw - 12, 20, true);
@@ -483,12 +524,17 @@ void ExpanderEditor::drawOptModal() {
             case 2: val = ccFocusScreen_ ? "CC:SCRN" : "CC:SYNT"; break;
             case 3: val = session_.ccBank == 0 ? "CC16" : "CC70"; break;
             case 4: val = usbSend_ ? "USB+" : "USB-"; break;
-            default: val = flw_ ? "FLW+" : "FLW-"; break;
+            case 5: val = flw_ ? "FLW+" : "FLW-"; break;
+            case 6: val = session_.recordingsDir.empty() ? "DEFAULT" : juce::String(session_.recordingsDir).substring(session_.recordingsDir.length()-12); break;
+            case 7: val = session_.wavetablesDir.empty() ? "DEFAULT" : juce::String(session_.wavetablesDir).substring(session_.wavetablesDir.length()-12); break;
+            case 8: val = (session_.palette>=16) ? "CUSTOM" : juce::String(session_.palette); break;
+            default: val = ""; break;
         }
         T(bx + 10, ry, rows[i], !sel);
         T(bx + 150, ry, val, !sel);
         T(bx + 210, ry, hints[i], !sel);
         addHit(bx + 6, ry - 2, bw - 12, 20, H_OPT, i);
+        if (i == 6 || i == 7) addHit(bx + bw - 50, ry - 2, 40, 20, H_OPT, i + 100);
     }
     const int fy = by + bh - 22;
     R(bx + 6, fy, bw - 12, 16, true);
@@ -1469,6 +1515,27 @@ void ExpanderEditor::timerCallback() {
 }
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
+    if (palModal_ && editingHexTarget_ != 0) {
+        const int kc = key.getKeyCode();
+        if (kc == juce::KeyPress::escapeKey) { editingHexTarget_ = 0; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey || kc == juce::KeyPress::spaceKey) {
+            editingHexTarget_ = 0; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::backspaceKey) {
+            std::string& s = (editingHexTarget_==1) ? session_.customBg : session_.customFg;
+            if (s.size() > 1) s.pop_back();
+            repaint(); return true;
+        }
+        char c = (char)kc;
+        if ((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')) {
+            std::string& s = (editingHexTarget_==1) ? session_.customBg : session_.customFg;
+            if (s.size() < 7) s.push_back(c);
+            if (s.size() == 7) { session_.palette = 16; editingHexTarget_ = 0; }
+            repaint(); return true;
+        }
+        return true;
+    }
+    if (palModal_ && key.getKeyCode() == juce::KeyPress::escapeKey) { palModal_ = false; editingHexTarget_ = 0; repaint(); return true; }
     const int kc = key.getKeyCode();
 
     // Choice dropdown popup captures all keys while open.
@@ -1718,7 +1785,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     else if (kc == '?' || kc == 'h' || kc == 'H') help_ = !help_;
     else if (kc == 'r' || kc == 'R') {
         if (recorder_.isRecording()) recorder_.stop();
-        else recorder_.start();
+        else { recorder_.setRecordingsDir(session_.recordingsDir.empty() ? juce::File() : juce::File(juce::String(session_.recordingsDir))); recorder_.start(); }
     }
     else if (kc == 'v' || kc == 'V') viz_.cycleMode(1);
     else if (kc == 'k' || kc == 'K') { engine_.setCcPickup(!engine_.ccPickup()); session_.ccPickup = engine_.ccPickup(); }
@@ -2248,6 +2315,31 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
             if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
             if (h.action == H_POPUPITEM) { applyChoicePopup(h.arg); return; }
+            if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
+                const int sx = 20 + 60, sw = 260;
+                int v = (h.x - sx) * 255 / sw;
+                v = std::clamp(v, 0, 255);
+                if (h.arg < 3) {
+                    // BG
+                    juce::Colour c = juce::Colour::fromString(juce::String(session_.customBg));
+                    int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+                    rgb[h.arg] = v;
+                    session_.customBg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+                } else {
+                    juce::Colour c = juce::Colour::fromString(juce::String(session_.customFg));
+                    int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+                    rgb[h.arg-3] = v;
+                    session_.customFg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+                }
+                session_.palette = 16;
+                repaint();
+                return;
+            }
+            if (h.action == H_PAL && (h.arg == -5 || h.arg == -6)) {
+                editingHexTarget_ = (h.arg == -5) ? 1 : 2;
+                repaint();
+                return;
+            }
             if (h.action == H_MODULE) {
                 if (tryOpenModulePopup(h.x, h.y, h.w, h.h)) return;
                 handleHit(h.action, h.arg); return;
