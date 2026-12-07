@@ -55,7 +55,17 @@ void RingsModule::prepare(double sampleRate, int) {
 void RingsModule::setParam(int index, double norm) {
     if (index<0||index>=16) return;
     norm_[index]=std::clamp(norm,0.0,1.0);
-    if (index==0) part_.set_model(static_cast<rings::ResonatorModel>(choiceIndex(6,norm_[0])));
+    if (index==0) {
+        int newModel = choiceIndex(6, norm_[0]);
+        if (newModel != model_) {
+            model_ = newModel;
+            std::fill(reverbBuffer_.begin(), reverbBuffer_.end(), (uint16_t)0);
+            part_.Init(reverbBuffer_.data());
+            part_.set_model(static_cast<rings::ResonatorModel>(newModel));
+            lpf_.reset();
+            pageBDirty_ = true;
+        }
+    }
     if (index==1) part_.set_polyphony(choiceIndex(3,norm_[1])==0?1:(choiceIndex(3,norm_[1])==1?2:4));
     if (index>=2 && index<=5) {
         patch_.structure = static_cast<float>(norm_[2]);

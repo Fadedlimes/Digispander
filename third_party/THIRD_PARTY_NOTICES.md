@@ -59,3 +59,7 @@ copyright and license attribution are retained in the source headers.
 - Vendored `voices/{sid_6581,swave,fmp,vo_6}.hpp` from `/tmp/OP-XY-MNMD` (MIT).
 - Portability: `__attribute__((noinline))` replaced with `MD_NOINLINE`; lowercase
   `unix` variable renamed to `unix_` to avoid the predefined `unix` macro.
+
+## Mutable Instruments Rings limiter (local fix)
+- `third_party/mutable_rings/rings/dsp/limiter.h`: added NaN/Inf guard, peak clamp (6.0), and faster recovery slope (0.0005/0.0002) to prevent long lockup after loud transients.
+- `src/modules/rings/RingsModule.cpp`: reset reverb buffer, Part, and biquad on model change.

@@ -55,13 +55,17 @@ class Limiter {
     while (size--) {
       float l_pre = *l * pre_gain;
       float r_pre = *r * pre_gain;
+      if (!std::isfinite(l_pre)) l_pre = 0.0f;
+      if (!std::isfinite(r_pre)) r_pre = 0.0f;
     
       float l_peak = fabs(l_pre);
       float r_peak = fabs(r_pre);
       float s_peak = fabs(r_pre - l_pre);
 
       float peak = std::max(std::max(l_peak, r_peak), s_peak);
-      SLOPE(peak_, peak, 0.05f, 0.00002f);
+      if (!std::isfinite(peak_) || peak_ > 6.0f) peak_ = 6.0f;
+      float slope = (peak_ > 1.5f) ? 0.0005f : 0.0002f;
+      SLOPE(peak_, peak, 0.05f, slope);
 
       // Clamp to 8Vpp, clipping softly towards 10Vpp
       float gain = (peak_ <= 1.0f ? 1.0f : 1.0f / peak_);

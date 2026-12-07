@@ -58,6 +58,7 @@ private:
     Biquad lpf_;
     bool lpfOn_ = false;
     float width_ = 0.8f;
+    int model_ = 0;
 };
 
 }  // namespace expander
