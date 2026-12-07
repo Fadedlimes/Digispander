@@ -27,6 +27,7 @@
 // 8x8x3 wave terrain.
 
 #include "plaits/dsp/engine/wavetable_engine.h"
+#include <cstdio>
 
 #include <algorithm>
 
@@ -63,7 +64,7 @@ void WavetableEngine::Init(BufferAllocator* allocator) {
 
   diff_out_.Init();
   
-  wave_map_ = allocator->Allocate<const int16_t*>(kNumWavesPerBank);
+  wave_map_ = allocator->Allocate<const int16_t*>(kNumBanks * kNumWavesPerBank);
 }
 
 void WavetableEngine::Reset() {
@@ -104,8 +105,12 @@ inline float WavetableEngine::ReadWave(
     int z,
     int phase_integral,
     float phase_fractional) {
+  const int16_t* table = wave_map_[x + y * 8 + z * kNumWavesPerBank];
+  if (!table) return 0.0f;
+  if (phase_integral < 0) phase_integral = 0;
+  if (phase_integral > (int)kTableSize - 4) phase_integral = (int)kTableSize - 4;
   return InterpolateWaveHermite(
-      wave_map_[x + y * 8 + z * kNumWavesPerBank],
+      table,
       phase_integral,
       phase_fractional);
 }

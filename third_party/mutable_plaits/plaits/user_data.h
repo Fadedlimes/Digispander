@@ -74,9 +74,10 @@ class UserData {
   UserData() { }
   ~UserData() { }
 
-#ifdef TEST  
+#ifdef TEST
   inline const uint8_t* ptr(int slot) const {
-    return NULL;
+    static uint8_t dummy[256];
+    return dummy;
   }
 #else
   inline const uint8_t* ptr(int slot) const {

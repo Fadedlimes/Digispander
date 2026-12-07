@@ -9,9 +9,11 @@
 namespace expander {
 
 PlaitsModule::PlaitsModule() {
-    scratch_.assign(16384, 0);
+    scratch_.assign(16384 * kVoices, 0);
     stmlib::BufferAllocator allocator(scratch_.data(), scratch_.size());
-    for (int i=0;i<kVoices;++i) voices_[i].Init(&allocator);
+    for (int i=0;i<kVoices;++i) {
+        voices_[i].Init(&allocator);
+    }
     // specs
     static const char* const kEngines[24] = {"VA VCF","PD","6OP FM1","6OP FM2","6OP FM3","TERRAIN","STR MCH","CHIPTUN","VA","WSHAPE","2OP FM","GRAIN","ADDITIV","WAVETBL","CHORD","SPEECH","SWARM","NOISE","PARTICL","STRING","MODAL","BASSDRM","SNARE","HIHAT"};
     specs_[0] = {"ENGINE",16,0.0,23.0,8.0,false,WidgetHint::Choice,kEngines,24};
@@ -46,7 +48,10 @@ void PlaitsModule::setParam(int index, double norm) {
 
 void PlaitsModule::reset() {
     stmlib::BufferAllocator allocator(scratch_.data(), scratch_.size());
-    for (int i=0;i<kVoices;++i) voices_[i].Init(&allocator);
+    for (int i=0;i<kVoices;++i) {
+        allocator.Free();
+        voices_[i].Init(&allocator);
+    }
     for (int i=0;i<kVoices;++i) voiceActive_[i]=false;
 }
 
@@ -74,11 +79,11 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
         p.frequency_modulation_amount = static_cast<float>(norm_[14]);
         p.timbre_modulation_amount = 0.0f;
         p.morph_modulation_amount = 0.0f;
-        p.engine = choiceIndex(24, norm_[0]);
+        p.engine = (float)norm_[0];
         p.decay = static_cast<float>(norm_[4]);
         p.lpg_colour = static_cast<float>(norm_[5]);
         plaits::Modulations m;
-        m.engine = (float)p.engine;
+        m.engine = (float)norm_[0];
         m.note = 0.0f;
         m.frequency = 0.0f;
         m.harmonics = 0.0f;

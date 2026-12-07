@@ -792,7 +792,6 @@ int main() {
         // (b) all 24 engines render finite at 48k/44.1k varying blocks
         for (double sr : {48000.0, 44100.0}) {
             for (int eng=0; eng<24; ++eng) {
-                if (eng == 13) continue; // wavetable needs flash user data
                 auto modu = createModule("plaits");
                 Module* mod = modu.get();
                 mod->prepare(sr, 512);

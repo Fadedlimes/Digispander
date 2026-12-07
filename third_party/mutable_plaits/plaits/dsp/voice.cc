@@ -27,6 +27,7 @@
 // Main synthesis voice.
 
 #include "plaits/dsp/voice.h"
+#include <cstdio>
 #include "plaits/user_data.h"
 
 namespace plaits {
