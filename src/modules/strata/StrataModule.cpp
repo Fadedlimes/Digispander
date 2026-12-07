@@ -34,6 +34,10 @@ void StrataModule::prepare(double sampleRate, int) { sr_ = sampleRate; }
 void StrataModule::setParam(int index, double norm) {
     if (index<0||index>=16) return;
     norm_[index]=std::clamp(norm,0.0,1.0);
+    if (index==9) dec_ = (float)normToValue(specs_[9], norm_[9]);
+    if (index==10) sus_ = (float)normToValue(specs_[10], norm_[10]);
+    if (index==11) rel_ = (float)normToValue(specs_[11], norm_[11]);
+    if (index==8) atk_ = (float)normToValue(specs_[8], norm_[8]);
 }
 
 void StrataModule::reset() {
@@ -96,40 +100,40 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     float relStep = 1.0f / (std::max(0.001f,rel)*(float)sr_);
     const auto& bankData = library_->banks[bank];
     mixL_.assign(frames,0.0f); mixR_.assign(frames,0.0f);
+    float freq = 440.0f * powf(2.0f, (60 + (float)normToValue(specs_[7], norm_[7]) - 69.0f)/12.0f);
     for (int v=0; v<(int)voices_.size(); ++v) {
         if (!voices_[v].active) continue;
-        voices_[v].age++;
-        // ADSR
-        if (voices_[v].gate) {
-            voices_[v].env += atkStep;
-            if (voices_[v].env >= 1.0f) { voices_[v].env = sus; }
-            if (voices_[v].env > sus && voices_[v].env < 1.0f) {}
-            // simplify: attack to 1 then decay to sus
-            if (voices_[v].env > 1.0f) voices_[v].env = 1.0f;
-        } else {
-            voices_[v].env -= relStep * voices_[v].env;
-            if (voices_[v].env <= 1e-5f) { voices_[v].env = 0.0f; voices_[v].active = false; continue; }
-        }
-        float freq = 440.0f * powf(2.0f, (voices_[v].note + tune - 69.0f)/12.0f);
-        float phaseInc = freq / (float)sr_;
-        float subInc = (freq*0.5f) / (float)sr_;
+        float noteFreq = 440.0f * powf(2.0f, (voices_[v].note + (float)normToValue(specs_[7], norm_[7]) - 69.0f)/12.0f);
+        float phaseInc = noteFreq / (float)sr_;
+        float subInc = (noteFreq*0.5f) / (float)sr_;
         float detune = unison * 0.025f;
         for (int i=0;i<frames;++i) {
-            // modulate pos
+            // ADSR per sample
+            if (voices_[v].gate) {
+                voices_[v].env += atkStep;
+                if (voices_[v].env >= 1.0f) voices_[v].env = 1.0f;
+                // decay to sus
+                if (voices_[v].env > sus_) {
+                    voices_[v].env -= (1.0f - sus_) * (1.0f/(std::max(0.001f,dec_)*(float)sr_));
+                    if (voices_[v].env < sus_) voices_[v].env = sus_;
+                }
+            } else {
+                voices_[v].env -= voices_[v].env * (1.0f/(std::max(0.005f,rel_)*(float)sr_));
+                if (voices_[v].env <= 1e-5f) { voices_[v].env = 0.0f; voices_[v].active = false; continue; }
+            }
             float p = pos + posEnv * (voices_[v].env - 0.5f) * 0.5f;
             p = std::clamp(p, 0.0f, 1.0f);
-            int frame = (int)(p * (strata::WavetableBank::kFrames-1));
-            frame = std::clamp(frame, 0, strata::WavetableBank::kFrames-1);
-            int idx = (int)(voices_[v].phase * strata::WavetableBank::kSamples) % strata::WavetableBank::kSamples;
-            float raw = bankData.data[frame][idx];
-            // warp
-            if (warp != 0) raw = raw; // placeholder
-            // fold
+            float fPos = p * 63.0f;
+            int f0 = (int)fPos; int f1 = std::min(63, f0+1); float fFrac = fPos - (float)f0;
+            float phase = voices_[v].phase;
+            float sPos = phase * 255.0f;
+            int i0 = (int)sPos; int i1 = (i0+1)&255; float sFrac = sPos - (float)i0;
+            float s0 = (1.0f-sFrac)*bankData.data[f0][i0] + sFrac*bankData.data[f0][i1];
+            float s1 = (1.0f-sFrac)*bankData.data[f1][i0] + sFrac*bankData.data[f1][i1];
+            float raw = (1.0f-fFrac)*s0 + fFrac*s1;
             if (fold > 0.001f) raw = sinf(raw * (1.0f + fold*3.5f));
-            // sub
-            if (sub > 0) raw += sub * 0.3f * sinf(voices_[v].subPhase * 6.2831853f);
-            // unison spread (simple: add detuned copies)
-            float s = raw;
+            float subOsc = (sub > 0) ? sub * 0.3f * sinf(voices_[v].subPhase * 6.2831853f) : 0.0f;
+            float s = raw + subOsc;
             if (unison > 0.001f) {
                 s += 0.3f * unison * sinf((voices_[v].phase + detune) * 6.2831853f);
                 s += 0.3f * unison * sinf((voices_[v].phase - detune) * 6.2831853f);

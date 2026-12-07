@@ -2025,7 +2025,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             float warp = engine_.modulatedParamMirror(selectedChannel_, 2); if (warp<0) warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
             float fold = engine_.modulatedParamMirror(selectedChannel_, 3); if (fold<0) fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
             int bankIdx = (int)std::lround(bankF * 7.0f);
-            float audioPump = 0.0f;
+            float audioPump = std::clamp(engine_.trackPeak(selectedChannel_), 0.0f, 1.0f);
             std::array<int, 232> horizon;
             horizon.fill(vy0+vh-2);
             int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
@@ -2064,22 +2064,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     prevY = y; firstPt = false;
                 }
                 if (s == activeSlice) {
-                    // double-thick ridge (draw py-1 already done above for active slice? re-draw thicker)
-                    for (int dx=0; dx<waveW; ++dx) {
-                        int x = x0 + dx;
-                        if (x>=0 && x<kVW) {
-                            int yy = std::clamp(baseY, vy0+2, vy0+vh-3);
-                            if (yy>=0 && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
-                            if (yy-1>=0 && yy-1<kVH) fb_[(size_t)(yy-1)*kVW+x] = true;
-                            // 25% dither below
-                            for (int d=1; d<=4; ++d) {
-                                int yy2 = yy + d;
-                                if (yy2>=0 && yy2<kVH && x>=0 && x<kVW && ((x+yy2)%2==0) && ((x^yy2)%4==0))
-                                    fb_[(size_t)yy2*kVW+x] = true;
-                            }
-                        }
-                    }
-                    // left arrow
+                    // left arrow only
                     int ax = x0 - 8, ay = baseY;
                     if (ax>=0 && ay>=0 && ax<kVW && ay<kVH) fb_[(size_t)ay*kVW+ax] = true;
                     if (ax+1>=0 && ay-1>=0 && ax+1<kVW && ay-1<kVH) fb_[(size_t)(ay-1)*kVW+(ax+1)] = true;
