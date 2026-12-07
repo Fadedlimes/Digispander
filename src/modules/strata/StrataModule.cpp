@@ -126,6 +126,9 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
             float fPos = p * 63.0f;
             int f0 = (int)fPos; int f1 = std::min(63, f0+1); float fFrac = fPos - (float)f0;
             float phase = voices_[v].phase;
+            if (warp > 0.001f) phase = std::pow(phase, 1.0f + warp*2.5f);
+            else if (warp < -0.001f) phase = 1.0f - std::pow(1.0f - phase, 1.0f + (-warp)*2.5f);
+            phase = std::clamp(phase, 0.0f, 1.0f);
             float sPos = phase * 255.0f;
             int i0 = (int)sPos; int i1 = (i0+1)&255; float sFrac = sPos - (float)i0;
             float s0 = (1.0f-sFrac)*bankData.data[f0][i0] + sFrac*bankData.data[f0][i1];
