@@ -198,7 +198,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
             }
             break;
         }
-        case H_PAGE: cyclePage(1); break;
+        case H_PAGE: if (tab_ == 3) { lfoPage_ ^= 1; repaint(); } else cyclePage(1); break;
         case H_MASTERPAGE: masterPage_ ^= 1; break;
         case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
         case H_PRSLOAD: loadPresetAt(arg); break;
@@ -2021,9 +2021,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             rect(vx0, vy0, vw, vh);
             // read params
             float bankF = engine_.paramMirror(selectedChannel_, 0); if (bankF<0) bankF=0;
-            float pos = engine_.paramMirror(selectedChannel_, 1); if (pos<0) pos=0.25f;
-            float warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
-            float fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
+            float pos = engine_.modulatedParamMirror(selectedChannel_, 1); if (pos<0) pos = engine_.paramMirror(selectedChannel_, 1); if (pos<0) pos=0.25f;
+            float warp = engine_.modulatedParamMirror(selectedChannel_, 2); if (warp<0) warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
+            float fold = engine_.modulatedParamMirror(selectedChannel_, 3); if (fold<0) fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
             int bankIdx = (int)std::lround(bankF * 7.0f);
             float audioPump = 0.0f;
             std::array<int, 232> horizon;

@@ -15,6 +15,8 @@ AudioEngine::AudioEngine() {
     for (auto& p : trackPeak_) p.store(0.0f, std::memory_order_relaxed);
     for (auto& ch : paramMirror_)
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
+    for (auto& ch : modParamMirror_)
+        for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& ch : arpMirror_)
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& tr : trackMirror_)
@@ -375,13 +377,21 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                     (mod->params()[s].hint == WidgetHint::Choice || mod->params()[s].hint == WidgetHint::PdCurve ||
                      (mSlot >= 0 && !mod->isParamSlotActive(s, mChoice)));
                 if (!discrete && std::fabs(synthDelta[s]) > 1e-6f) {
-                    mod->setParam(s, std::clamp(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)] + synthDelta[s], 0.0f, 1.0f));
+                    const float mv = std::clamp(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)] + synthDelta[s], 0.0f, 1.0f);
+                    mod->setParam(s, mv);
+                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(mv, std::memory_order_relaxed);
                     mask |= static_cast<uint16_t>(1u << s);
                 }
             }
             for (int s = 0; s < 16; ++s)
-                if ((prevSynthModMask_[static_cast<size_t>(c)] & (1u << s)) && !(mask & (1u << s)))
+                if ((prevSynthModMask_[static_cast<size_t>(c)] & (1u << s)) && !(mask & (1u << s))) {
                     mod->setParam(s, baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)]);
+                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)], std::memory_order_relaxed);
+                }
+            // when no modulation active, mirror base
+            for (int s = 0; s < 16; ++s)
+                if (!(mask & (1u << s)))
+                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(paramMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].load(std::memory_order_relaxed), std::memory_order_relaxed);
             prevSynthModMask_[static_cast<size_t>(c)] = mask;
             uint8_t tmask = 0;
             for (int s = 0; s < 8; ++s) {
@@ -658,6 +668,10 @@ uint32_t AudioEngine::channelNoteCount(int channel) const {
 }
 unsigned int AudioEngine::ccCount() const { return ccCount_.load(std::memory_order_relaxed); }
 
+float AudioEngine::modulatedParamMirror(int channel, int index) const {
+    if (channel < 0 || channel >= kNumChannels || index < 0 || index >= 16) return -1.0f;
+    return modParamMirror_[static_cast<size_t>(channel)][static_cast<size_t>(index)].load(std::memory_order_relaxed);
+}
 float AudioEngine::paramMirror(int channel, int index) const {
     if (channel < 0 || channel >= kNumChannels || index < 0 || index >= 16) return -1.0f;
     return paramMirror_[static_cast<size_t>(channel)][static_cast<size_t>(index)]

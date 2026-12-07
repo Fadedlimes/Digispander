@@ -147,7 +147,11 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
             if (voices_[v].subPhase >= 1.0f) voices_[v].subPhase -= 1.0f;
         }
     }
-    for (int i=0;i<frames;++i) { L[i]=mixL_[i]*volGain; R[i]=mixR_[i]*volGain; }
+    float cutoff = (float)normToValue(specs_[12], norm_[12]);
+    float reso = (float)normToValue(specs_[13], norm_[13]);
+    if (cutoff > 0.45f*(float)sr_) cutoff = 0.45f*(float)sr_;
+    lpf_.setLowpass(sr_, cutoff, reso);
+    for (int i=0;i<frames;++i) { float ss = lpf_.process(mixL_[i]); L[i]=ss*volGain; R[i]=ss*volGain; }
 }
 
 }  // namespace expander

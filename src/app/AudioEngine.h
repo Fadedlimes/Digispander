@@ -49,6 +49,7 @@ public:
     float compGainReduction() const;
     unsigned int noteOnCount() const;
     unsigned int ccCount() const;
+    float modulatedParamMirror(int channel, int index) const;
     float paramMirror(int channel, int index) const;
     void setParamMirror(int channel, int index, float v);
     float arpMirror(int channel, int index) const;
@@ -247,6 +248,7 @@ private:
     std::array<std::array<float, 128>, kNumChannels> lastCcSeen_{};  // custom CC per slot (-1 = default)
     bool verbose_ = false;
     std::array<std::array<std::atomic<float>, 16>, kNumChannels> paramMirror_;
+    std::array<std::array<std::atomic<float>, 16>, kNumChannels> modParamMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumChannels> arpMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumTracks> trackMirror_;
     std::array<std::atomic<float>, 16> masterMirror_;

@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "Module.h"
+#include "Biquad.h"
 #include "WavetableBank.h"
 
 namespace expander {
@@ -49,6 +50,7 @@ private:
     std::vector<StrataVoice> voices_;
     double sr_ = 48000.0;
     std::vector<float> mixL_, mixR_;
+    Biquad lpf_; bool lpfOn_=false;
     float atk_=0.008f, dec_=0.6f, sus_=0.75f, rel_=0.35f;
     float volGain_ = 1.0f;
 };
