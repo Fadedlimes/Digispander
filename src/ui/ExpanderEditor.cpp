@@ -1937,7 +1937,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 text(cx + 70, cy, ro);
                 // compact control
                 if (i == 0) {
-                    drawChoiceLabel(cx, cy + 10, 110, 32, ps ? choiceLabel(*ps, v) : juce::String("--"));
+                    text(cx, cy + 10, ps ? ps->name : "BANK");
                 } else {
                     rect(cx, cy + 10, 110, 32);
                     bool unipolar = (i==1||i==3||i==4||i==5);

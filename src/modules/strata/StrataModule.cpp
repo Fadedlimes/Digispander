@@ -6,9 +6,10 @@
 
 namespace expander {
 
+static const char* const kBankNames[8] = {"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"};
+
 StrataModule::StrataModule() {
     voices_.resize(8);
-    const char* const kBankNames[8] = {"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"};
     specs_[0] = {"BANK", 16, 0.0, 7.0, 0.0, false, WidgetHint::Choice, kBankNames, 8};
     specs_[1] = {"POS", 17, 0.0, 1.0, 0.25, false, WidgetHint::Dial, nullptr, 0};
     specs_[2] = {"WARP", 18, -1.0, 1.0, 0.0, true, WidgetHint::Bipolar, nullptr, 0};

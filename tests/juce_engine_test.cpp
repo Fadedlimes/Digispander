@@ -975,6 +975,37 @@ int main() {
         CHECK(any);
     }
 
+    // ---- strata bank dropdown ----
+    {
+        MidiRingBuffer mr(4096); MidiInputRouter r; r.bindRing(mr);
+        AudioEngine eng; eng.prepare(48000.0,256);
+        Session sess; sess.reset();
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        } audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, r, rec);
+        ed.setSize(960, 912);
+        eng.setModule(0, createModule("strata"));
+        sess.channelModule[0]="strata";
+        ed.debugConfigure(1, 0, 0, 0, "strata");
+        juce::Image img(juce::Image::RGB,960,912,false);
+        juce::Graphics g(img);
+        ed.paint(g);
+        // click BANK slot0 at virtual (6+5, 40+12+5) = (11,57)
+        ed.debugMouseDown(11, 57);
+        CHECK(ed.debugChoicePopupOpen());
+        CHECK(ed.debugChoicePopupNumItems() >= 8);
+        ed.debugApplyChoicePopup(3);
+        CHECK(!ed.debugChoicePopupOpen());
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;
