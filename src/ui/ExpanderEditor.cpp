@@ -8,6 +8,7 @@
 #include "MidiClock.h"
 #include "MidiInputRouter.h"
 #include "ParameterMap.h"
+#include "PopupLayout.h"
 #include "assets/DinobyteFont.h"
 #include "PdCurveShape.h"
 #include "viz/VizRegistry.h"
@@ -1005,10 +1006,15 @@ void ExpanderEditor::drawPdCurve(int x, int y, int w, int h, int type, double am
 
 void ExpanderEditor::drawChoiceLabel(int x, int y, int w, int h, const juce::String& label) {
     rect(x, y, w, h);
-    const int tw = label.length() * 4 - 1;
-    const int tx = x + (w - tw) / 2;
-    const int ty = y + (h - 5) / 2;
+    // DINOBYTE: 6px advance, 8px tall. Centre horizontally, clamp so 6+ char names never clip.
+    const int tw = label.length() * 6 - 1;
+    int tx = x + (w - tw) / 2;
+    tx = std::max(x + 3, std::min(tx, x + w - tw - 3));
+    const int ty = y + (h - 8) / 2;
     text(tx, ty, label);
+    // 5x3 downward triangle cue in the bottom-right margin.
+    const int bx = x + w - 8, by = y + h - 6;
+    hline(bx, by, 5); hline(bx + 1, by + 1, 3); px(bx + 2, by + 2);
 }
 
 void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
@@ -1035,6 +1041,170 @@ void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
         px(x + 1 + i, py);
         if (std::abs(py - prevY) > 2) vline(x + 1 + i, std::min(py, prevY), std::abs(py - prevY));
         prevY = py;
+    }
+}
+
+bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int aw, int ah) {
+    std::vector<juce::String> labels;
+    int sel = 0;
+    const int ch = selectedChannel_;
+    if (tab == 0) {  // SYNTH
+        const Module* m = engine_.module(ch);
+        if (m == nullptr || slot < 0 || slot >= m->numParams()) return false;
+        const ParamSpec& ps = m->params()[static_cast<size_t>(slot)];
+        const int N = ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+        if (N <= 4) return false;
+        for (int i = 0; i < N; ++i) labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
+        float v = engine_.paramMirror(ch, slot);
+        if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        sel = choiceIndex(N, v);
+    } else if (tab == 1) {  // ARP
+        static const char* m6[6] = {"UP", "DOWN", "UP-DN", "DN-UP", "RAND", "ORDER"};
+        static const char* r8[8] = {"1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+        if (slot == 1) { for (int i = 0; i < 6; ++i) labels.push_back(m6[i]); }
+        else if (slot == 2) { for (int i = 0; i < 8; ++i) labels.push_back(r8[i]); }
+        else return false;
+        float v = engine_.arpMirror(ch, slot);
+        if (v < 0.0f) v = 0.0f;
+        sel = choiceIndex(static_cast<int>(labels.size()), v);
+    } else if (tab == 2) {  // LFO DEST (absSlot 0 or 8)
+        if (slot % 8 != 0) return false;
+        static const char* tn[8] = {"GAIN", "LOW", "MID", "HIGH", "DRIVE", "DLY", "REV", "PAN"};
+        const Module* m = engine_.module(ch);
+        for (int d = 0; d <= 24; ++d) {
+            if (d <= 0) labels.push_back("OFF");
+            else if (d <= 16) { const int s = d - 1; const char* nm = (m && s < m->numParams()) ? m->params()[s].name : "?"; labels.push_back(juce::String("S:") + nm); }
+            else labels.push_back(juce::String("T:") + tn[d - 17]);
+        }
+        sel = std::clamp(engine_.lfoTargetDest(ch, slot / 8), 0, 24);
+    } else if (tab == 3) {  // MASTER SCS (absSlot 8)
+        if (slot != 8) return false;
+        const int maxSide = session_.profile.activeChannels;
+        auto scs = [&](int src) -> juce::String {
+            if (src <= 0) return "MAIN";
+            if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
+            if (src <= 32) { int c = src - 16; if (c > maxSide) c = maxSide; return "CH" + juce::String(c); }
+            if (src <= 48) { int t = src - 32; if (t > maxSide) t = maxSide; return "T" + juce::String(t) + "*"; }
+            int c = src - 48; if (c > maxSide) c = maxSide; return "C" + juce::String(c) + "*";
+        };
+        for (int s = 0; s <= 64; ++s) labels.push_back(scs(s));
+        sel = std::clamp(engine_.masterScSource(), 0, 64);
+    } else return false;
+
+    const int N = static_cast<int>(labels.size());
+    if (N <= 4) return false;
+    int maxLen = 1;
+    for (const auto& l : labels) maxLen = std::max(maxLen, l.length());
+    const PopupLayout L = computePopupLayout(N, maxLen, ax, ay, aw, ah, kVW, kMainH);
+
+    choicePopup_ = ChoicePopup{};
+    choicePopup_.open = true;
+    choicePopup_.anchorX = ax; choicePopup_.anchorY = ay; choicePopup_.anchorW = aw; choicePopup_.anchorH = ah;
+    choicePopup_.numItems = N; choicePopup_.selectedIdx = sel; choicePopup_.hoverIdx = sel;
+    choicePopup_.tab = tab; choicePopup_.absSlot = slot; choicePopup_.channel = ch;
+    choicePopup_.px = L.px; choicePopup_.py = L.py; choicePopup_.pw = L.pw; choicePopup_.ph = L.ph;
+    choicePopup_.cols = L.cols; choicePopup_.colW = L.colW; choicePopup_.rowH = L.rowH;
+    choicePopup_.labels = std::move(labels);
+    repaint();
+    return true;
+}
+
+bool ExpanderEditor::tryOpenModulePopup(int ax, int ay, int aw, int ah) {
+    auto ids = moduleIds();
+    if (ids.empty()) return false;
+    std::vector<juce::String> labels;
+    labels.reserve(ids.size());
+    int sel = 0;
+    const Module* m = engine_.module(selectedChannel_);
+    for (size_t i = 0; i < ids.size(); ++i) {
+        labels.push_back(juce::String(ids[i]));
+        if (m && ids[i] == m->id()) sel = static_cast<int>(i);
+    }
+    const int N = static_cast<int>(labels.size());
+    if (N <= 0) return false;
+    int maxLen = 1;
+    for (const auto& l : labels) maxLen = std::max(maxLen, l.length());
+    const PopupLayout L = computePopupLayout(N, maxLen, ax, ay, aw, ah, kVW, kMainH);
+
+    choicePopup_ = ChoicePopup{};
+    choicePopup_.open = true;
+    choicePopup_.anchorX = ax; choicePopup_.anchorY = ay; choicePopup_.anchorW = aw; choicePopup_.anchorH = ah;
+    choicePopup_.numItems = N; choicePopup_.selectedIdx = sel; choicePopup_.hoverIdx = sel;
+    choicePopup_.tab = 4; choicePopup_.absSlot = 0; choicePopup_.channel = selectedChannel_;
+    choicePopup_.px = L.px; choicePopup_.py = L.py; choicePopup_.pw = L.pw; choicePopup_.ph = L.ph;
+    choicePopup_.cols = L.cols; choicePopup_.colW = L.colW; choicePopup_.rowH = L.rowH;
+    choicePopup_.labels = std::move(labels);
+    repaint();
+    return true;
+}
+
+void ExpanderEditor::applyChoicePopup(int idx) {
+    if (!choicePopup_.open || idx < 0 || idx >= choicePopup_.numItems) return;
+    const int N = choicePopup_.numItems;
+    const int ch = choicePopup_.channel;
+    const int slot = choicePopup_.absSlot;
+    float v = (idx + 0.5f) / N;
+    switch (choicePopup_.tab) {
+        case 0:  // SYNTH
+            engine_.setChannelParam(ch, slot, v);
+            engine_.setParamMirror(ch, slot, v);
+            if (slot >= 0 && slot < 16) session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+            break;
+        case 1:  // ARP
+            engine_.setChannelArpParam(ch, slot, v);
+            session_.channelArp[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+            break;
+        case 2:  // LFO DEST
+            engine_.setChannelLfoParam(ch, slot, static_cast<double>(idx + 0.5) / 25.0);
+            session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / 25.0f;
+            break;
+        case 3:  // MASTER SCS
+            engine_.setMasterFxParam(slot, static_cast<double>(idx) / 64.0);
+            break;
+        case 4: {  // MODULE
+            const std::string chosenId = choicePopup_.labels[static_cast<size_t>(idx)].toStdString();
+            auto mod = createModule(chosenId);
+            if (mod) {
+                engine_.setModule(ch, std::move(mod));
+                session_.channelModule[static_cast<size_t>(ch)] = chosenId;
+                for (int i = 0; i < 16; ++i) {
+                    const float v = engine_.paramMirror(ch, i);
+                    session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
+                }
+            }
+            break;
+        }
+        default: break;
+    }
+    choicePopup_.open = false;
+    repaint();
+}
+
+void ExpanderEditor::drawChoicePopup() {
+    if (!choicePopup_.open) return;
+    const int px = choicePopup_.px, py = choicePopup_.py, pw = choicePopup_.pw, ph = choicePopup_.ph;
+    shadow(px, py, pw, ph);
+    clearBox(px + 1, py + 1, pw - 2, ph - 2);
+    rect(px, py, pw, ph);
+    addHit(0, 0, kVW, kVH, H_POPUP, 0);  // backdrop: click outside closes
+    const int cols = choicePopup_.cols, colW = choicePopup_.colW, rowH = choicePopup_.rowH;
+    for (int i = 0; i < choicePopup_.numItems; ++i) {
+        const int r = i / cols, c = i % cols;
+        const int ix = px + c * colW, iy = py + r * rowH;
+        vline(ix, iy, rowH); hline(ix, iy, colW);
+        const bool hov = (i == choicePopup_.hoverIdx) || (choicePopup_.hoverIdx < 0 && i == choicePopup_.selectedIdx);
+        const bool self = (i == choicePopup_.selectedIdx);
+        if (hov) {
+            for (int yy = iy + 1; yy < iy + rowH - 1; ++yy) hline(ix + 1, yy, colW - 2);
+            const int tw = choicePopup_.labels[i].length() * 6 - 1;
+            textInv(ix + (colW - tw) / 2, iy + 2, choicePopup_.labels[i]);
+        } else {
+            clearBox(ix + 1, iy + 1, colW - 2, rowH - 2);
+            const int tw = choicePopup_.labels[i].length() * 6 - 1;
+            text(ix + (colW - tw) / 2, iy + 2, choicePopup_.labels[i]);
+            if (self) { this->px(ix + 2, iy + 2); this->px(ix + 3, iy + 2); }  // crisp inner cue
+        }
+        addHit(ix, iy, colW, rowH, H_POPUPITEM, i);
     }
 }
 
@@ -1205,9 +1375,10 @@ void ExpanderEditor::timerCallback() {
             mapLearn_ = false;
         }
     }
-    // Page-Flip CC (69) toggles SYNTH page A/B.
+    // Page-Flip CC (69) toggles SYNTH page A/B (suppressed while any modal/popup is open).
+    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || help_;
     const unsigned int pf = engine_.pageFlipSeq();
-    if (pf != lastPageFlip_) { lastPageFlip_ = pf; if (tab_ == 1) page_ ^= 1; }
+    if (pf != lastPageFlip_) { lastPageFlip_ = pf; if (tab_ == 1 && !modalOpen) page_ ^= 1; }
     // Auto-switch SYNTH page (A/B) when a Page A/B CC lands on the shown channel.
     // Never jump out of Page C (ARP).
     const unsigned int seq = engine_.synthCcSeq();
@@ -1215,7 +1386,7 @@ void ExpanderEditor::timerCallback() {
         lastSynthCcSeq_ = seq;
         const int ch = engine_.synthCcChannel();
         const int slot = engine_.synthCcSlot();
-        if (tab_ == 1 && ch == selectedChannel_ && slot >= 0 && slot < 16)
+        if (!modalOpen && tab_ == 1 && ch == selectedChannel_ && slot >= 0 && slot < 16)
             page_ = (slot < 8) ? 0 : 1;  // SYNTH A/B auto-switch (never on the ARP tab)
     }
     // Auto-switch MASTER page (A/B) when a MASTER CC lands while viewing MASTER.
@@ -1223,7 +1394,7 @@ void ExpanderEditor::timerCallback() {
     if (mseq != lastMasterCcSeq_) {
         lastMasterCcSeq_ = mseq;
         const int slot = engine_.masterCcSlot();
-        if (tab_ == 4 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
+        if (!modalOpen && tab_ == 4 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
     }
     if (flw_) {
         const int c = engine_.lastActiveChannel();
@@ -1253,6 +1424,24 @@ void ExpanderEditor::timerCallback() {
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     const int kc = key.getKeyCode();
+
+    // Choice dropdown popup captures all keys while open.
+    if (choicePopup_.open) {
+        const int N = choicePopup_.numItems;
+        if (kc == juce::KeyPress::escapeKey) { choicePopup_.open = false; repaint(); return true; }
+        if (kc == juce::KeyPress::upKey || kc == juce::KeyPress::leftKey) {
+            choicePopup_.selectedIdx = (choicePopup_.selectedIdx + N - 1) % N;
+            choicePopup_.hoverIdx = choicePopup_.selectedIdx; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::downKey || kc == juce::KeyPress::rightKey) {
+            choicePopup_.selectedIdx = (choicePopup_.selectedIdx + 1) % N;
+            choicePopup_.hoverIdx = choicePopup_.selectedIdx; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::returnKey || kc == juce::KeyPress::escapeKey || kc == ' ') {
+            applyChoicePopup(choicePopup_.selectedIdx); return true;
+        }
+        return true;  // swallow other keys
+    }
 
     // [OPT] options modal captures all keys while open.
     if (optModal_) {
@@ -1471,7 +1660,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
     if (up || kc == 'a' || kc == 'b' || kc == ' ') { cyclePage(1); }
     else if (kc == '[' || kc == ',') { selectedChannel_ = (selectedChannel_ + n - 1) % n; lastFlwChannel_ = -1; }
     else if (kc == ']' || kc == '.') { selectedChannel_ = (selectedChannel_ + 1) % n; lastFlwChannel_ = -1; }
-    else if (kc == 'm' || kc == 'M') handleHit(H_MODULE, 0);
+    else if (kc == 'm' || kc == 'M') { if (!tryOpenModulePopup(198, 0, 105, 16)) handleHit(H_MODULE, 0); }
     else if (kc == 'p' || kc == 'P') handleHit(H_PRS, 0);
     else if (kc == 'i' || kc == 'I') handleHit(H_IO, 0);
     else if (kc == 'l' || kc == 'L') handleHit(H_MAP, 0);
@@ -1695,6 +1884,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 text(x + (108 - dn.length() * 6) / 2, y + 12 + 22, dn);
                 hline(x + 1, y + 12 + 50, 106);
                 hline(x + 1, y + 12 + 51, static_cast<int>(106.0 * (di / 24.0)));
+                const int bx = x + 108 - 8, by = y + 12 + 60 - 6;
+                hline(bx, by, 5); hline(bx + 1, by + 1, 3); px(bx + 2, by + 2);
                 readout = dn;
             } else if (i == 1) {
                 const int wi = std::min(6, static_cast<int>(v * 7.0));
@@ -1940,6 +2131,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     if (mapModal_) drawMapModal();
     if (vizModal_) drawVizModal();
     if (optModal_) drawOptModal();
+    if (choicePopup_.open) drawChoicePopup();
 
     present(g);
 }
@@ -1999,13 +2191,28 @@ void ExpanderEditor::writeDragToSession(int kind, int slot, float v) {
 
 void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
     grabKeyboardFocus();
-    const int x = vx(e.x);
-    const int y = vy(e.y);
+    handleMouseDown(vx(e.x), vy(e.y));
+}
+
+void ExpanderEditor::handleMouseDown(int x, int y) {
     // Reverse order: later-drawn hits (e.g. modal overlay) sit on top.
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
+            if (h.action == H_POPUPITEM) { applyChoicePopup(h.arg); return; }
+            if (h.action == H_MODULE) {
+                if (tryOpenModulePopup(h.x, h.y, h.w, h.h)) return;
+                handleHit(h.action, h.arg); return;
+            }
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO) {
+                const int ptab = (h.action == H_PARAM) ? (tab_ == 2 ? 1 : 0)
+                              : (h.action == H_LFO) ? 2
+                              : (h.action == H_MASTER) ? 3 : -1;
+                if (ptab >= 0) {
+                    const int pslot = h.arg;  // absolute slot
+                    if (tryOpenChoicePopup(ptab, pslot, h.x, h.y, h.w, h.h)) return;  // opened, don't scrub
+                }
                 if (h.action == H_PARAM && tab_ == 1) {
                     const Module* m = engine_.module(selectedChannel_);
                     if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
@@ -2078,5 +2285,19 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
 }
 
 void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; }
+
+void ExpanderEditor::mouseMove(const juce::MouseEvent& e) {
+    if (!choicePopup_.open) return;
+    const int x = vx(e.x), y = vy(e.y);
+    int hov = -1;
+    if (x >= choicePopup_.px && x < choicePopup_.px + choicePopup_.pw &&
+        y >= choicePopup_.py && y < choicePopup_.py + choicePopup_.ph) {
+        const int c = (x - choicePopup_.px) / choicePopup_.colW;
+        const int r = (y - choicePopup_.py) / choicePopup_.rowH;
+        hov = r * choicePopup_.cols + c;
+        if (hov >= choicePopup_.numItems) hov = -1;
+    }
+    if (hov != choicePopup_.hoverIdx) { choicePopup_.hoverIdx = hov; repaint(); }
+}
 
 }  // namespace expander

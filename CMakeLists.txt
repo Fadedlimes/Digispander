@@ -225,17 +225,39 @@ target_sources(expander_juce_test PRIVATE
     src/app/PresetStore.cpp
     src/app/SessionJson.cpp
     src/app/SessionRecorder.cpp
+    src/ui/ExpanderEditor.cpp
+    src/ui/PixelVisualizer.cpp
+    src/ui/viz/RegisterViz.cpp
+    src/ui/viz/VizRegistry.cpp
+    src/ui/viz/GolViz.cpp
+    src/ui/viz/DustViz.cpp
+    src/ui/viz/ScanViz.cpp
+    src/ui/viz/CymaViz.cpp
+    src/ui/viz/RainViz.cpp
+    src/ui/viz/OffViz.cpp
+    src/ui/viz/TopoViz.cpp
+    src/ui/viz/TuringViz.cpp
+    src/ui/viz/MetaViz.cpp
+    src/ui/viz/XorViz.cpp
+    src/ui/viz/HyperViz.cpp
+    src/ui/viz/VoronoiViz.cpp
 )
 
 target_include_directories(expander_juce_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/viz
 )
 
 target_link_libraries(expander_juce_test PRIVATE
     expander_core
     juce::juce_audio_basics
     juce::juce_audio_devices
+    juce::juce_gui_basics
+    juce::juce_gui_extra
+    juce::juce_graphics
+    juce::juce_core
+    juce::juce_data_structures
 )
 
 add_test(NAME expander_juce_test COMMAND expander_juce_test)

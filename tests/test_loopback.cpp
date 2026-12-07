@@ -14,6 +14,7 @@
 #include "granular/GranularModule.h"
 #include "thump/ThumpModule.h"
 #include "alloy/AlloyModule.h"
+#include "PopupLayout.h"
 #include "pd/PdModule.h"
 
 using namespace expander;
@@ -1299,6 +1300,21 @@ TEST(thump_alloy_paramspec_invariants) {
     CHECK(std::string(al.dynamicParamName(9, 21)) == "");
     // Page A names are static.
     CHECK(std::string(al.dynamicParamName(7, 21)) == "VOL");
+}
+
+TEST(choice_popup_grid_bounds) {
+    const int kVW = 480, kMainH = 360;
+    const int cases[] = {5, 18, 22, 25, 65};
+    for (int N : cases) {
+        const PopupLayout L = computePopupLayout(N, 6, 6, 72, 108, 60, kVW, kMainH);
+        CHECK(L.pw <= kVW - 8);
+        CHECK(L.ph <= kMainH - 24);
+        CHECK(L.px >= 4);
+        CHECK(L.px + L.pw <= kVW - 4);
+        CHECK(L.py >= 20);
+        CHECK(L.py + L.ph <= kMainH - 24);
+        CHECK(L.cols >= 1 && L.colW >= 20);
+    }
 }
 
 }  // namespace

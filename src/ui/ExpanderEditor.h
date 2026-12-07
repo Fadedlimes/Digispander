@@ -38,6 +38,23 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void debugMouseDown(int x, int y) { handleMouseDown(x, y); }
+    bool debugChoicePopupOpen() const { return choicePopup_.open; }
+    void debugApplyChoicePopup(int idx) { applyChoicePopup(idx); }
+    int  debugChoicePopupNumItems() const { return choicePopup_.numItems; }
+    int  debugChoicePopupAbsSlot() const { return choicePopup_.absSlot; }
+    int  debugChoicePopupTab() const { return choicePopup_.tab; }
+    int  debugChoicePopupPx() const { return choicePopup_.px; }
+    int  debugChoicePopupPy() const { return choicePopup_.py; }
+    int  debugChoicePopupPw() const { return choicePopup_.pw; }
+    int  debugChoicePopupPh() const { return choicePopup_.ph; }
+    int  debugChoicePopupCols() const { return choicePopup_.cols; }
+    int  debugChoicePopupColW() const { return choicePopup_.colW; }
+    int  debugChoicePopupRowH() const { return choicePopup_.rowH; }
+    int  debugChoicePopupHoverIdx() const { return choicePopup_.hoverIdx; }
+    const std::vector<bool>& debugFb() const { return fb_; }
+    void handleMouseDown(int x, int y);
+    void mouseMove(const juce::MouseEvent& e) override;
     bool keyPressed(const juce::KeyPress& key) override;
 
     // Debug/screenshot hook: set the initial view (tab/page/channel/module).
@@ -49,6 +66,7 @@ public:
     void debugOpenMap() { openMapModal(); }
     void debugSetMode(int m) { session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m)); engine_.setProfile(session_.profile); }
     void debugSetParam(int i, double v) { engine_.setChannelParam(selectedChannel_, i, v); engine_.setParamMirror(selectedChannel_, i, v); }
+    void debugSetLfoPage(int p) { lfoPage_ = p; }
 
 private:
     void timerCallback() override;
@@ -77,6 +95,23 @@ private:
     juce::String choiceLabel(const ParamSpec& ps, float v) const;
     juce::String valueReadout(const ParamSpec& ps, float v) const;
     int currentMachineChoice() const;
+
+    // >4-item Choice dropdown popup (message thread only).
+    struct ChoicePopup {
+        bool open = false;
+        int anchorX = 0, anchorY = 0, anchorW = 0, anchorH = 0;
+        int numItems = 0, selectedIdx = 0, hoverIdx = -1;
+        int tab = 0;      // 0 SYNTH, 1 ARP, 2 LFO, 3 MASTER
+        int absSlot = 0;  // absolute param/lfo/master slot
+        int channel = 0;
+        int px = 0, py = 0, pw = 0, ph = 0, cols = 0, colW = 0, rowH = 12;
+        std::vector<juce::String> labels;
+    };
+    ChoicePopup choicePopup_;
+    bool tryOpenChoicePopup(int tab, int slot, int ax, int ay, int aw, int ah);
+    bool tryOpenModulePopup(int ax, int ay, int aw, int ah);
+    void applyChoicePopup(int idx);
+    void drawChoicePopup();
 
     // Coordinate un-projection.
     int vx(int windowX) const;
@@ -206,7 +241,8 @@ private:
         H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_DEVICE, H_MAP,
         H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
-        H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO
+        H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO,
+        H_POPUP, H_POPUPITEM
     };
 
     // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 TRK FX,5 MASTER) -> engine activeTab

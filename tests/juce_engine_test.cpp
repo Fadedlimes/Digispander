@@ -20,6 +20,8 @@
 #include "SessionJson.h"
 #include "SessionRecorder.h"
 #include "PdCurveShape.h"
+#include "ExpanderEditor.h"
+#include "Session.h"
 
 using namespace expander;
 
@@ -496,6 +498,146 @@ int main() {
         CHECK(std::fabs(t.channelLfo[0][0] - 0.1) < 1e-6);
         CHECK(std::fabs(t.channelLfo[0][7] - 1.0) < 1e-6);
         CHECK(t.lfoCcLock);
+    }
+
+    // ---- ChoicePopup click-through (headless) ----
+    {
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        registerBuiltinModules();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        Session sess;
+        sess.reset();
+        eng.setModule(0, createModule("thump"));
+        sess.channelModule[0] = "thump";
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+
+        // (a) thump MACHINE opens popup; select idx 2
+        ed.debugConfigure(1, 0, 0, 0, "thump");
+        ed.paint(g);
+        // MACHINE box at page0 slot0: x=6,y=40+12? bodyY=40, row0 -> y+12=52, x=6
+        ed.debugMouseDown(6 + 5, 40 + 12 + 5);
+        CHECK(ed.debugChoicePopupOpen());
+        CHECK(ed.debugChoicePopupNumItems() == 5);
+        ed.debugApplyChoicePopup(2);
+        CHECK(!ed.debugChoicePopupOpen());
+        CHECK(std::fabs(eng.paramMirror(0, 0) - (2 + 0.5f) / 5.0f) < 1e-4f);
+
+        // (b) MASTER Page B SCS
+        ed.debugConfigure(5, 0, 1, 0, "");
+        ed.paint(g);
+        // SCS at page1 i=0: x=6,y=52
+        ed.debugMouseDown(6 + 5, 40 + 12 + 5);
+        CHECK(ed.debugChoicePopupOpen());
+        CHECK(ed.debugChoicePopupNumItems() == 65);
+        CHECK(ed.debugChoicePopupAbsSlot() == 8);
+        ed.debugApplyChoicePopup(5);
+        CHECK(!ed.debugChoicePopupOpen());
+        CHECK(eng.masterScSource() == 5);
+
+        // (c) LFO Page B DEST
+        ed.debugConfigure(3, 0, 0, 0, "");
+        ed.debugSetLfoPage(1);
+        ed.paint(g);
+        ed.debugMouseDown(6 + 5, 40 + 12 + 5);
+        CHECK(ed.debugChoicePopupOpen());
+        CHECK(ed.debugChoicePopupNumItems() == 25);
+        CHECK(ed.debugChoicePopupAbsSlot() == 8);
+        ed.debugApplyChoicePopup(5);
+        CHECK(!ed.debugChoicePopupOpen());
+        CHECK(eng.masterScSource() == 5);
+
+        // (d) backdrop full window closes and doesn't toggle REC/VIZ: click y=370 while open
+        ed.debugConfigure(1, 0, 0, 0, "thump");
+        ed.paint(g);
+        ed.debugMouseDown(6 + 5, 40 + 12 + 5);
+        CHECK(ed.debugChoicePopupOpen());
+        ed.paint(g);
+        ed.debugMouseDown(10, 370);
+        CHECK(!ed.debugChoicePopupOpen());
+    }
+
+    // ---- H_MODULE dropdown ----
+    {
+        MidiRingBuffer mr2(4096);
+        MidiInputRouter mrouter2;
+        mrouter2.bindRing(mr2);
+        AudioEngine eng2;
+        eng2.prepare(48000.0, 256);
+        Session sess2;
+        sess2.reset();
+        eng2.setModule(0, createModule("thump"));
+        sess2.channelModule[0] = "thump";
+        struct StubAudioBackend2 : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        } audio2;
+        SessionRecorder rec2(eng2);
+        ExpanderEditor ed2(eng2, sess2, mr2, audio2, mrouter2, rec2);
+        juce::Image img2(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g2(img2);
+
+        ed2.debugConfigure(1, 0, 0, 0, "thump");
+        ed2.paint(g2);
+        // click top-bar module box
+        ed2.debugMouseDown(198 + 5, 3 + 5);
+        CHECK(ed2.debugChoicePopupOpen());
+        CHECK(ed2.debugChoicePopupNumItems() == (int)moduleIds().size());
+        // apply tb303
+        int tbIdx = -1;
+        auto ids = moduleIds();
+        for (size_t i = 0; i < ids.size(); ++i) if (ids[i] == "tb303") tbIdx = (int)i;
+        CHECK(tbIdx >= 0);
+        ed2.debugApplyChoicePopup(tbIdx);
+        CHECK(!ed2.debugChoicePopupOpen());
+        const Module* m = eng2.module(0);
+        CHECK(m != nullptr && std::string(m->id()) == "tb303");
+        CHECK(sess2.channelModule[0] == "tb303");
+
+        // render check: highlighted cell has both fg and bg pixels
+        ed2.debugConfigure(1, 0, 0, 0, "thump");
+        ed2.paint(g2);
+        ed2.debugMouseDown(198 + 5, 3 + 5);
+        ed2.paint(g2);
+        const int px0 = ed2.debugChoicePopupPx();
+        const int py0 = ed2.debugChoicePopupPy();
+        const int colW = ed2.debugChoicePopupColW();
+        const int rowH = ed2.debugChoicePopupRowH();
+        const int cols = ed2.debugChoicePopupCols();
+        const int hov = ed2.debugChoicePopupHoverIdx();
+        const int r = hov / cols, c = hov % cols;
+        const int ix = px0 + c * colW, iy = py0 + r * rowH;
+        const auto& fb = ed2.debugFb();
+        bool hasTrue = false, hasFalse = false;
+        for (int yy = iy + 1; yy < iy + rowH - 1; ++yy)
+            for (int xx = ix + 1; xx < ix + colW - 1; ++xx) {
+                if (xx < 0 || yy < 0 || xx >= 480 || yy >= 456) continue;
+                if (fb[static_cast<size_t>(yy) * 480 + xx]) hasTrue = true;
+                else hasFalse = true;
+            }
+        CHECK(hasTrue && hasFalse);
+        ed2.debugMouseDown(1, 1);
+        CHECK(!ed2.debugChoicePopupOpen());
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
