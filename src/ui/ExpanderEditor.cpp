@@ -1937,7 +1937,21 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 text(cx + 70, cy, ro);
                 // compact control
                 if (i == 0) {
-                    text(cx, cy + 10, ps ? ps->name : "BANK");
+                    std::string bankName = "ANALOG";
+                    const auto* mod = engine_.module(selectedChannel_);
+                    int bankCount = mod ? mod->dynamicChoiceCount(0) : 8;
+                    if (bankCount < 1) bankCount = 8;
+                    float v = 0.0f;
+                    if (mod != nullptr) {
+                        v = engine_.paramMirror(selectedChannel_, 0);
+                        if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][0]);
+                    }
+                    int bankIdx = std::clamp(int(std::lround(v * float(bankCount - 1))), 0, bankCount - 1);
+                    if (mod) {
+                        const char* lbl = mod->dynamicChoiceLabel(0, bankIdx);
+                        if (lbl) bankName = lbl;
+                    }
+                    drawChoiceLabel(cx, cy + 10, 110, 32, bankName.c_str());
                 } else {
                     rect(cx, cy + 10, 110, 32);
                     bool unipolar = (i==1||i==3||i==4||i==5);
