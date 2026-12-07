@@ -55,3 +55,7 @@ copyright and license attribution are retained in the source headers.
 - **Kenney 1-Bit Pack** and **Kenney Input Prompts Pixel 1-Bit** by Kenney
   (https://kenney.nl) — **CC0 1.0** (public domain). Subsets baked into
   `KenneyIcons.h` and `Keycaps.h`.
+## OP-XY-MNMD Monomachine voices (additional)
+- Vendored `voices/{sid_6581,swave,fmp,vo_6}.hpp` from `/tmp/OP-XY-MNMD` (MIT).
+- Portability: `__attribute__((noinline))` replaced with `MD_NOINLINE`; lowercase
+  `unix` variable renamed to `unix_` to avoid the predefined `unix` macro.

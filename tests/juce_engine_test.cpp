@@ -640,6 +640,69 @@ int main() {
         CHECK(!ed2.debugChoicePopupOpen());
     }
 
+    // ---- monobox (MonoBoxModule) ----
+    {
+        registerBuiltinModules();
+        for (const char* rateName : {"44100","48000"}) {
+            double sr = (rateName[0]=='4' && rateName[1]=='4') ? 44100.0 : 48000.0;
+            for (int m = 0; m < 8; ++m) {
+                AudioEngine eng;
+                eng.prepare(sr, 256);
+                MidiRingBuffer mr(4096);
+                MidiInputRouter r; r.bindRing(mr);
+                // trigger note 60
+                MidiEvent ev; ev.type = MidiEvent::NoteOn; ev.channel=0; ev.a=60; ev.b=100; ev.value=1;
+                std::vector<float> L(256,0), R(256,0);
+                std::vector<float*> ptrs; // not needed
+                // Use module directly
+                auto modu = createModule("monobox");
+                Module* mod = modu.get();
+                mod->prepare(sr, 256);
+                mod->setParam(0, (double)m / 7.0);
+                CHECK(mod != nullptr);
+                std::vector<float> inL(256,0), inR(256,0);
+                const float* ins[2] = {inL.data(), inR.data()};
+                (void)ins;
+                mod->process(&ev, 1, inL.data(), inR.data(), L.data(), R.data(), 256);
+                bool any=false;
+                for (int i=0;i<256;++i) if (std::fabs(L[i])>1e-6f) any=true;
+                CHECK(any);
+                // note off
+                MidiEvent off; off.type=MidiEvent::NoteOff; off.channel=0; off.a=60; off.b=0; off.value=0;
+                mod->process(&off, 1, inL.data(), inR.data(), L.data(), R.data(), 256);
+                // render a bit more to release
+                MidiEvent dummy{}; for (int b=0;b<100;++b) mod->process(&dummy, 0, inL.data(), inR.data(), L.data(), R.data(), 256);
+                bool silent=true;
+                for (int i=0;i<256;++i) if (std::fabs(L[i])>1e-3f) silent=false;
+                CHECK(silent);
+            }
+        }
+    }
+    // (b) SW-SAW slot4 inactive
+    {
+        auto modu = createModule("monobox");
+        Module* mod = modu.get();
+        mod->setParam(0, 1.0/7.0); // SW-SAW
+        CHECK(!mod->isParamSlotActive(4, 1));
+        CHECK(mod->isParamSlotActive(3, 1));
+    }
+    // (c) Page B invariants
+    {
+        auto modu = createModule("monobox");
+        Module* mod = modu.get();
+        const ParamSpec* ps = mod->params();
+        CHECK(std::string(ps[8].name)=="ATK");
+        CHECK(std::string(ps[9].name)=="DEC");
+        CHECK(std::string(ps[10].name)=="SUS");
+        CHECK(std::string(ps[11].name)=="REL");
+        CHECK(ps[13].min==0.5 && ps[13].max==8.5);
+        CHECK(std::string(ps[15].name)=="VOL");
+    }
+    // (d) dropdown lists 9 modules (already dynamic via moduleIds size)
+    {
+        CHECK(moduleIds().size() == 9);
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;

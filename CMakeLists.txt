@@ -54,6 +54,9 @@ add_library(expander_core STATIC
     src/modules/pd/PdModule.cpp
     src/modules/granular/GranularModule.cpp
     src/modules/thump/ThumpModule.cpp
+    src/modules/mnm/MnmMachines.cpp
+    src/modules/mnm/MnmVoiceRunner.cpp
+    src/modules/monobox/MonoBoxModule.cpp
     src/modules/alloy/AlloyModule.cpp
     src/modules/md/MdMachines.cpp
     src/modules/md/MdVoiceRunner.cpp
@@ -67,6 +70,8 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/md
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/mnm
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/monobox
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib

@@ -10,6 +10,7 @@
 #include "granular/GranularModule.h"
 #include "thump/ThumpModule.h"
 #include "alloy/AlloyModule.h"
+#include "monobox/MonoBoxModule.h"
 #include "superwave/SuperWaveModule.h"
 
 namespace expander {
@@ -22,6 +23,7 @@ void registerBuiltinModules() {
     registerModule("granular", [] { return std::unique_ptr<Module>(new GranularModule()); });
     registerModule("thump", [] { return std::unique_ptr<Module>(new ThumpModule()); });
     registerModule("alloy", [] { return std::unique_ptr<Module>(new AlloyModule()); });
+    registerModule("monobox", [] { return std::unique_ptr<Module>(new MonoBoxModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
 }
 
