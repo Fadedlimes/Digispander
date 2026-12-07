@@ -205,7 +205,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
-        case H_PAL: session_.palette = (session_.palette + 1) % 16; break;
+        case H_PAL: palModal_ = !palModal_; repaint(); break;
         case H_DEVICE: {
             int m = static_cast<int>(session_.profile.mode);
             m = (m + 1) % 5;
@@ -1376,7 +1376,7 @@ void ExpanderEditor::timerCallback() {
         }
     }
     // Page-Flip CC (69) toggles SYNTH page A/B (suppressed while any modal/popup is open).
-    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || help_;
+    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || palModal_ || help_;
     const unsigned int pf = engine_.pageFlipSeq();
     if (pf != lastPageFlip_) { lastPageFlip_ = pf; if (tab_ == 1 && !modalOpen) page_ ^= 1; }
     // Auto-switch SYNTH page (A/B) when a Page A/B CC lands on the shown channel.

@@ -113,6 +113,8 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("palette", s.palette);
     obj->setProperty("customBg", juce::String(s.customBg));
     obj->setProperty("customFg", juce::String(s.customFg));
+    obj->setProperty("recordingsDir", juce::String(s.recordingsDir));
+    obj->setProperty("wavetablesDir", juce::String(s.wavetablesDir));
     obj->setProperty("ccBank", s.ccBank);
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
     return juce::var(obj.get());
@@ -230,6 +232,8 @@ Session SessionJson::fromVar(const juce::var& v) {
     if (obj->hasProperty("palette")) s.palette = obj->getProperty("palette");
     if (obj->hasProperty("customBg")) s.customBg = obj->getProperty("customBg").toString().toStdString();
     if (obj->hasProperty("customFg")) s.customFg = obj->getProperty("customFg").toString().toStdString();
+    if (obj->hasProperty("recordingsDir")) s.recordingsDir = obj->getProperty("recordingsDir").toString().toStdString();
+    if (obj->hasProperty("wavetablesDir")) s.wavetablesDir = obj->getProperty("wavetablesDir").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");

@@ -61,6 +61,8 @@ struct Session {
     int palette = 0;           // 0..15 presets, 16 = CUSTOM
     std::string customBg = "#0A0E14";
     std::string customFg = "#73D0FF";
+    std::string recordingsDir;
+    std::string wavetablesDir;
 
     // Visualizer selection + random queue.
     std::string vizId = "gol";

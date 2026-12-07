@@ -22,6 +22,7 @@
 #include "PdCurveShape.h"
 #include "ExpanderEditor.h"
 #include "Session.h"
+#include "SessionJson.h"
 
 using namespace expander;
 
@@ -850,6 +851,29 @@ int main() {
         }
         if (idx<3*48000) mod->process(nullptr,0,in.data()+idx,in.data()+idx,L.data()+idx,R.data()+idx,3*48000-idx);
         CHECK(!bad);
+    }
+
+    // ---- SessionJson persistence (paths + palette) ----
+    {
+        Session s; s.reset();
+        s.palette = 16; s.customBg = "#112233"; s.customFg = "#445566";
+        s.recordingsDir = "/tmp/recdir"; s.wavetablesDir = "/tmp/wtdir";
+        juce::var v = SessionJson::toVar(s);
+        Session s2; s2.reset();
+        s2 = SessionJson::fromVar(v);
+        CHECK(s2.palette == 16);
+        CHECK(s2.customBg == "#112233");
+        CHECK(s2.customFg == "#445566");
+        CHECK(s2.recordingsDir == "/tmp/recdir");
+        CHECK(s2.wavetablesDir == "/tmp/wtdir");
+    }
+    // ---- SessionRecorder custom dir ----
+    {
+        MidiRingBuffer mr(4096);
+        MidiInputRouter r; r.bindRing(mr);
+        AudioEngine eng; eng.prepare(48000.0,256);
+        SessionRecorder rec(eng, juce::File("/tmp/rec_custom_test"));
+        // constructor accepts custom dir
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

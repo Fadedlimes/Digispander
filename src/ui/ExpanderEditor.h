@@ -200,6 +200,7 @@ private:
 
     // [OPT] options modal + LFO tab.
     bool optModal_ = false;
+    bool palModal_ = false;
     int optCursor_ = 0;
     int lfoPage_ = 0;
     uint32_t lastLfoCcSeq_ = 0;
