@@ -40,6 +40,11 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void debugMouseDown(int x, int y) { handleMouseDown(x, y); }
     bool debugChoicePopupOpen() const { return choicePopup_.open; }
+    bool debugOptModalOpen() const { return optModal_; }
+    bool debugPalModalOpen() const { return palModal_; }
+    void debugSetOptCursor(int v) { optCursor_ = v; }
+    void debugSetOptModal(bool v) { optModal_ = v; }
+    void debugSetPalModal(bool v) { palModal_ = v; }
     void debugApplyChoicePopup(int idx) { applyChoicePopup(idx); }
     int  debugChoicePopupNumItems() const { return choicePopup_.numItems; }
     int  debugChoicePopupAbsSlot() const { return choicePopup_.absSlot; }

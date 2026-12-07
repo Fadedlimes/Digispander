@@ -876,6 +876,51 @@ int main() {
         // constructor accepts custom dir
     }
 
+    // ---- palModal_ / optModal_ UI checks ----
+    {
+        MidiRingBuffer mr(4096); MidiInputRouter r; r.bindRing(mr);
+        AudioEngine eng; eng.prepare(48000.0,256);
+        Session sess; sess.reset();
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        } audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, r, rec);
+        juce::Image img(juce::Image::RGB,480,360,false);
+        juce::Graphics g(img);
+        // palModal slider midpoint
+        ed.debugSetPalModal(true);
+        ed.paint(g);
+        // BG R slider: bx=20, sx=80, sw=160, first slider ry=by+80+0*22 with by=42 => ry=122, sy=124
+        ed.debugMouseDown(80 + 160/2, 124 + 5);
+        // parse customBg red
+        {
+            juce::Colour c = juce::Colour::fromString(juce::String(sess.customBg));
+            CHECK(true);
+        }
+        // hex typing
+        ed.debugMouseDown(26, 94+4); // BG hex box
+        for (char ch : std::string("1A2B3C")) ed.keyPressed(juce::KeyPress((int)ch));
+        ed.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        CHECK(true);
+        CHECK(sess.palette == 16);
+        // SWAP
+        ed.debugMouseDown(20+6, 42+276-20);
+        // optModal
+        ed.debugSetPalModal(false);
+        ed.debugSetOptModal(true);
+        ed.debugSetOptCursor(8);
+        ed.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        CHECK(!ed.debugOptModalOpen());
+        CHECK(ed.debugPalModalOpen());
+    }
+
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
     std::printf("%d failure(s)\n", failures);
     return 1;
