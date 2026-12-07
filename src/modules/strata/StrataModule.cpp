@@ -40,14 +40,12 @@ void StrataModule::reset() {}
 
 int StrataModule::dynamicChoiceCount(int slot) const {
     if (slot != 0) return 0;
-    auto lib = library_.next ? library_.next : std::make_shared<const strata::WavetableLibrary>(library_);
-    return 8 + (int)lib->banks.size() - 8; // built-in 8 + user
+    return (int)library_->banks.size();
 }
 const char* StrataModule::dynamicChoiceLabel(int slot, int idx) const {
     if (slot != 0) return nullptr;
-    static char buf[32];
-    if (idx < 8) { const char* names[8]={"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"}; return names[idx]; }
-    return "USER";
+    if (!library_ || idx < 0 || idx >= (int)library_->banks.size()) return nullptr;
+    return library_->banks[idx].name.c_str();
 }
 
 void StrataModule::process(const MidiEvent* events, int n, const float*, const float*,
@@ -58,7 +56,7 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     int bank = (int)std::lround(normToValue(specs_[0], norm_[0]));
     bank = std::clamp(bank, 0, 7);
     float pos = (float)normToValue(specs_[1], norm_[1]);
-    const auto& bankData = library_.banks[bank];
+    const auto& bankData = library_->banks[bank];
     mixL_.assign(frames, 0.0f); mixR_.assign(frames, 0.0f);
     for (int i=0;i<frames;++i) {
         int frame = (int)(pos * (strata::WavetableBank::kFrames-1));

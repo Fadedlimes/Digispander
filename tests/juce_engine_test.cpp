@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -18,11 +20,15 @@
 #include "PresetStore.h"
 #include "RegisterModules.h"
 #include "SessionJson.h"
+#include "WavetableBank.h"
+#include "StrataModule.h"
 #include "SessionRecorder.h"
 #include "PdCurveShape.h"
 #include "ExpanderEditor.h"
 #include "Session.h"
 #include "SessionJson.h"
+#include "WavetableBank.h"
+#include "StrataModule.h"
 
 using namespace expander;
 
@@ -919,6 +925,54 @@ int main() {
         ed.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
         CHECK(!ed.debugOptModalOpen());
         CHECK(ed.debugPalModalOpen());
+    }
+
+    // ---- strata user wav loader ----
+    {
+        // write temp wavs
+        auto writeWav=[&](const std::string& path, int bits, int frames) {
+            std::ofstream f(path, std::ios::binary);
+            // RIFF header
+            f.write("RIFF",4);
+            uint32_t dataSize = frames*256*(bits/8);
+            uint32_t riffSize = 36 + dataSize;
+            f.write((char*)&riffSize,4);
+            f.write("WAVE",4);
+            f.write("fmt ",4);
+            uint32_t fmtSize=16; f.write((char*)&fmtSize,4);
+            uint16_t audioFormat = (bits==32)?3:1; f.write((char*)&audioFormat,2);
+            uint16_t numCh=1; f.write((char*)&numCh,2);
+            uint32_t sr=44100; f.write((char*)&sr,4);
+            uint32_t byteRate=sr*(bits/8); f.write((char*)&byteRate,4);
+            uint16_t blockAlign=bits/8; f.write((char*)&blockAlign,2);
+            uint16_t bps=bits; f.write((char*)&bps,2);
+            f.write("data",4);
+            f.write((char*)&dataSize,4);
+            for (int fr=0; fr<frames; ++fr)
+                for (int i=0; i<256; ++i) {
+                    float v = sinf(6.2831853f * i / 256.0f * (fr+1));
+                    if (bits==16) { int16_t s=(int16_t)(v*32767); f.write((char*)&s,2); }
+                    else { f.write((char*)&v,4); }
+                }
+        };
+        std::string d="/tmp/strata_wav_test";
+        std::filesystem::create_directories(d);
+        writeWav(d+"/a.wav",16,2);
+        writeWav(d+"/b.wav",32,2);
+        auto lib = strata::loadWithUserDir(d);
+        CHECK(lib->banks.size() == 10);
+        // render bank 8
+        auto modu = createModule("strata");
+        expander::StrataModule* sm = dynamic_cast<expander::StrataModule*>(modu.get());
+        sm->setLibrary(lib);
+        sm->prepare(48000.0,256);
+        sm->setParam(0, 8.0/9.0);
+        MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=60; on.b=100; on.value=1;
+        std::vector<float> L(256,0),R(256,0),in(256,0);
+        sm->process(&on,1,in.data(),in.data(),L.data(),R.data(),256);
+        bool any=false;
+        for (int i=0;i<256;++i) if (std::fabs(L[i])>1e-6f) any=true;
+        CHECK(any);
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

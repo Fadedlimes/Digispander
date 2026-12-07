@@ -1,9 +1,9 @@
 #pragma once
-#include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
-#include <memory>
 
 namespace expander {
 namespace strata {
@@ -12,14 +12,16 @@ struct WavetableBank {
     static constexpr int kFrames = 64;
     static constexpr int kSamples = 256;
     std::string name;
-    std::array<std::array<float, kSamples>, kFrames> data{};
+    std::vector<std::array<float, kSamples>> data; // size kFrames
+    WavetableBank() : data(kFrames) {}
 };
 
 struct WavetableLibrary {
     std::vector<WavetableBank> banks;
-    std::shared_ptr<const WavetableLibrary> next;
 };
 
-WavetableLibrary makeBuiltinLibrary();
+std::shared_ptr<const WavetableLibrary> makeBuiltinLibrary();
+std::shared_ptr<const WavetableLibrary> loadWithUserDir(const std::string& dirPath);
+
 }  // namespace strata
 }  // namespace expander

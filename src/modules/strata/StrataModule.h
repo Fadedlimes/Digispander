@@ -20,6 +20,7 @@ public:
     void prepare(double sampleRate, int maxBlock) override;
     void setParam(int index, double norm) override;
     void reset() override;
+    void setLibrary(std::shared_ptr<const strata::WavetableLibrary> lib) { library_ = std::move(lib); }
     bool supportsArp() const override { return true; }
     int dynamicChoiceCount(int slot) const override;
     const char* dynamicChoiceLabel(int slot, int idx) const override;
@@ -30,7 +31,7 @@ public:
 private:
     std::array<ParamSpec, 16> specs_;
     std::array<double, 16> norm_ = {};
-    strata::WavetableLibrary library_ = strata::makeBuiltinLibrary();
+    std::shared_ptr<const strata::WavetableLibrary> library_ = strata::makeBuiltinLibrary();
     int note_ = 60;
     double sr_ = 48000.0;
     std::vector<float> mixL_, mixR_;
