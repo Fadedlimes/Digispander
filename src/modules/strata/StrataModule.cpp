@@ -1,15 +1,14 @@
 #include "StrataModule.h"
 #include "ParameterMap.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace expander {
 
 StrataModule::StrataModule() {
-    const char* const kEngines[1] = {"STRATA"};
-    specs_[0] = {"BANK", 16, 0.0, 7.0, 0.0, false, WidgetHint::Choice, nullptr, 8};
-    // We'll fill choices manually? ParamSpec has choices pointer. Use static array.
-    static const char* const kBankNames[8] = {"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"};
+    voices_.resize(8);
+    const char* const kBankNames[8] = {"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"};
     specs_[0] = {"BANK", 16, 0.0, 7.0, 0.0, false, WidgetHint::Choice, kBankNames, 8};
     specs_[1] = {"POS", 17, 0.0, 1.0, 0.25, false, WidgetHint::Dial, nullptr, 0};
     specs_[2] = {"WARP", 18, -1.0, 1.0, 0.0, true, WidgetHint::Bipolar, nullptr, 0};
@@ -36,11 +35,13 @@ void StrataModule::setParam(int index, double norm) {
     norm_[index]=std::clamp(norm,0.0,1.0);
 }
 
-void StrataModule::reset() {}
+void StrataModule::reset() {
+    for (auto& v : voices_) { v.active=false; v.gate=false; v.env=0.0f; }
+}
 
 int StrataModule::dynamicChoiceCount(int slot) const {
     if (slot != 0) return 0;
-    return (int)library_->banks.size();
+    return library_ ? (int)library_->banks.size() : 8;
 }
 const char* StrataModule::dynamicChoiceLabel(int slot, int idx) const {
     if (slot != 0) return nullptr;
@@ -51,22 +52,100 @@ const char* StrataModule::dynamicChoiceLabel(int slot, int idx) const {
 void StrataModule::process(const MidiEvent* events, int n, const float*, const float*,
                           float* L, float* R, int frames) {
     for (int i=0;i<n;++i) {
-        if (events[i].type==MidiEvent::NoteOn && events[i].b>0) note_ = events[i].a;
+        if (events[i].type==MidiEvent::NoteOn && events[i].b>0) {
+            // allocate voice
+            int vi=-1;
+            for (int v=0;v<(int)voices_.size();++v) if (!voices_[v].active) { vi=v; break; }
+            if (vi<0) { // steal oldest
+                vi=0; int oldest=voices_[0].age;
+                for (int v=1;v<(int)voices_.size();++v) if (voices_[v].age>oldest){oldest=voices_[v].age;vi=v;}
+            }
+            voices_[vi].active=true; voices_[vi].gate=true;
+            voices_[vi].note=events[i].a;
+            voices_[vi].env=0.0f; // anti-click: ramp from current (0 if idle)
+            voices_[vi].age=0;
+        } else if (events[i].type==MidiEvent::NoteOff) {
+            for (auto& v : voices_) if (v.active && v.note==events[i].a) v.gate=false;
+        }
+    }
+    // check if any active
+    bool anyActive=false;
+    for (auto& v : voices_) if (v.active) anyActive=true;
+    if (!anyActive) {
+        for (int i=0;i<frames;++i){ L[i]=0; R[i]=0; }
+        return;
     }
     int bank = (int)std::lround(normToValue(specs_[0], norm_[0]));
-    bank = std::clamp(bank, 0, 7);
+    bank = std::clamp(bank, 0, (int)library_->banks.size()-1);
     float pos = (float)normToValue(specs_[1], norm_[1]);
-    const auto& bankData = library_->banks[bank];
-    mixL_.assign(frames, 0.0f); mixR_.assign(frames, 0.0f);
-    for (int i=0;i<frames;++i) {
-        int frame = (int)(pos * (strata::WavetableBank::kFrames-1));
-        frame = std::clamp(frame, 0, strata::WavetableBank::kFrames-1);
-        int idx = (int)((float)i / frames * strata::WavetableBank::kSamples) % strata::WavetableBank::kSamples;
-        float s = bankData.data[frame][idx];
-        mixL_[i] = s; mixR_[i] = s;
-    }
+    float warp = (float)normToValue(specs_[2], norm_[2]);
+    float fold = (float)normToValue(specs_[3], norm_[3]);
+    float unison = (float)normToValue(specs_[4], norm_[4]);
+    float sub = (float)normToValue(specs_[5], norm_[5]);
+    float posEnv = (float)normToValue(specs_[6], norm_[6]);
+    float tune = (float)normToValue(specs_[7], norm_[7]);
+    float atk = (float)normToValue(specs_[8], norm_[8]);
+    float dec = (float)normToValue(specs_[9], norm_[9]);
+    float sus = (float)normToValue(specs_[10], norm_[10]);
+    float rel = (float)normToValue(specs_[11], norm_[11]);
     float vol = (float)normToValue(specs_[15], norm_[15]);
     float volGain = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
+    float atkStep = 1.0f / (std::max(0.001f,atk)*(float)sr_);
+    float decStep = 1.0f / (std::max(0.001f,dec)*(float)sr_);
+    float relStep = 1.0f / (std::max(0.001f,rel)*(float)sr_);
+    const auto& bankData = library_->banks[bank];
+    mixL_.assign(frames,0.0f); mixR_.assign(frames,0.0f);
+    for (int v=0; v<(int)voices_.size(); ++v) {
+        if (!voices_[v].active) continue;
+        voices_[v].age++;
+        // ADSR
+        if (voices_[v].gate) {
+            voices_[v].env += atkStep;
+            if (voices_[v].env >= 1.0f) { voices_[v].env = sus; }
+            if (voices_[v].env > sus && voices_[v].env < 1.0f) {}
+            // simplify: attack to 1 then decay to sus
+            if (voices_[v].env > 1.0f) voices_[v].env = 1.0f;
+        } else {
+            voices_[v].env -= relStep * voices_[v].env;
+            if (voices_[v].env <= 1e-5f) { voices_[v].env = 0.0f; voices_[v].active = false; continue; }
+        }
+        float freq = 440.0f * powf(2.0f, (voices_[v].note + tune - 69.0f)/12.0f);
+        float phaseInc = freq / (float)sr_;
+        float subInc = (freq*0.5f) / (float)sr_;
+        float detune = unison * 0.025f;
+        for (int i=0;i<frames;++i) {
+            // modulate pos
+            float p = pos + posEnv * (voices_[v].env - 0.5f) * 0.5f;
+            p = std::clamp(p, 0.0f, 1.0f);
+            int frame = (int)(p * (strata::WavetableBank::kFrames-1));
+            frame = std::clamp(frame, 0, strata::WavetableBank::kFrames-1);
+            int idx = (int)(voices_[v].phase * strata::WavetableBank::kSamples) % strata::WavetableBank::kSamples;
+            float raw = bankData.data[frame][idx];
+            // warp
+            if (warp != 0) raw = raw; // placeholder
+            // fold
+            if (fold > 0.001f) raw = sinf(raw * (1.0f + fold*3.5f));
+            // sub
+            if (sub > 0) raw += sub * 0.3f * sinf(voices_[v].subPhase * 6.2831853f);
+            // unison spread (simple: add detuned copies)
+            float s = raw;
+            if (unison > 0.001f) {
+                s += 0.3f * unison * sinf((voices_[v].phase + detune) * 6.2831853f);
+                s += 0.3f * unison * sinf((voices_[v].phase - detune) * 6.2831853f);
+            }
+            s *= voices_[v].env;
+            mixL_[i] += s * 0.5f;
+            mixR_[i] += s * 0.5f;
+            if (unison > 0.001f) {
+                mixL_[i] += 0.15f * unison * sinf((voices_[v].phase - detune) * 6.2831853f) * voices_[v].env;
+                mixR_[i] += 0.15f * unison * sinf((voices_[v].phase + detune) * 6.2831853f) * voices_[v].env;
+            }
+            voices_[v].phase += phaseInc;
+            if (voices_[v].phase >= 1.0f) voices_[v].phase -= 1.0f;
+            voices_[v].subPhase += subInc;
+            if (voices_[v].subPhase >= 1.0f) voices_[v].subPhase -= 1.0f;
+        }
+    }
     for (int i=0;i<frames;++i) { L[i]=mixL_[i]*volGain; R[i]=mixR_[i]*volGain; }
 }
 
