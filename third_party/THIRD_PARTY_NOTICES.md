@@ -12,13 +12,32 @@ copyright and license attribution are retained in the source headers.
   source). See the upstream project for the full license text.
 - Used here for the `tb303` module's acid DSP.
 
-## Simple606 (`third_party/Simple606_Source`)
-- Pure-C++ drum voices (BassDrum, Snare, HiHats, Toms, Clap).
-- Copyright (c) 2026 Matthew Fecher (AnalogMatthew). Retained in headers.
-
-## SimpleX0X (`third_party/SimpleX0X_DSP`)
-- 808/909 analog-modeled drum engines (bridged-T, VCO, noise).
-- Retained in headers; upstream project SimpleX0X.
+## OP-XY-MNMD Machinedrum DSP (`third_party/opxy_mnmd`)
+- Machinedrum-style drum voices (TRX/EFM/P-I/GND families) from the
+  **OP-XY-MNMD** project (https://github.com/mmockett/OP-XY-MNMD),
+  Copyright (c) 2026 OP-XY MNMD contributors — **MIT** (see
+  `third_party/opxy_mnmd/LICENSE`).
+- Vendored: `lib/{amp_curve.h,md_dsp.hpp,md_efm.hpp,md_kit.hpp,md_modal.hpp,
+  md_rig.hpp,md_tables.hpp}` and 24 voice headers under `voices/` (the THUMP (5
+  bass drums) and ALLOY (22) sets used by `src/modules/md/`). `md_view.hpp` and
+  `opxy::draw` are
+  intentionally NOT vendored.
+- Local portability modifications (all under `third_party/opxy_mnmd/`):
+  - Added a minimal pure-C++17 SDK shim `opxy_shim/opxy/{types,q31,audio}.hpp`
+    (`opxy::i32/u32/...`, `q31::multiply/add/half/maximum`, `Output`, `Pitch`,
+    `block_frames=64`). `q31::multiply` = `(i64)a*b >> 31`.
+  - `__attribute__((noinline))` → `MD_NOINLINE` (`__declspec(noinline)` on MSVC).
+  - `md_modal.hpp`: removed the `__may_alias__` `half_word` /
+    `reinterpret_cast` over `sine_table`; the top 16 bits are now read as
+    `sine_table[i] >> 16` (portable, endian-independent, no aliasing UB).
+  - Removed reliance on `-fwrapv`: added `md::wrap_add/wrap_sub/twice`
+    (unsigned-cast two's-complement) and `gain()` shifts through unsigned, so
+    signed overflow is never UB (MSVC / UBSan clean). Bit-identical to the
+    reference (verified sample-for-sample at 44.1 kHz).
+  - Added explicit standard headers (`<cstdint>` via the shim).
+- The upstream code targets a freestanding C++11 Blackfin SDK at a fixed
+  44100 Hz; the host wrapper `src/modules/md/MdVoiceRunner` runs it at 44.1 kHz
+  and resamples to the host rate.
 
 ## JUCE
 - Fetched via CMake FetchContent (https://github.com/juce-framework/JUCE).

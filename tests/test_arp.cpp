@@ -10,7 +10,6 @@
 #include "MidiRingBuffer.h"
 #include "ModuleRegistry.h"
 #include "RegisterModules.h"
-#include "drum1/Drum1Module.h"
 #include "granular/GranularModule.h"
 #include "tb303/Tb303Module.h"
 #include "vapoly/VaPolyModule.h"
@@ -49,7 +48,7 @@ TEST(supports_arp_flags) {
     CHECK(createModule("superwave")->supportsArp());
     CHECK(createModule("fm")->supportsArp());
     CHECK(createModule("pd")->supportsArp());
-    CHECK(!createModule("kicktom")->supportsArp());
+    CHECK(!createModule("thump")->supportsArp());
     CHECK(!createModule("granular")->supportsArp());
 }
 

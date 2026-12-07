@@ -22,8 +22,7 @@ present (no download). Override the reuse paths if your projects live elsewhere:
 
 ```bash
 cmake -S . -B build \
-  -DEXPANDER_SIMPLE303_DIR=/path/to/Simple303 \
-  -DEXPANDER_SIMPLE606_DIR=/path/to/Simple606
+  -DEXPANDER_SIMPLE303_DIR=/path/to/Simple303
 ```
 
 ## Test

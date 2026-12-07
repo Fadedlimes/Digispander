@@ -237,12 +237,14 @@ Session SessionJson::fromVar(const juce::var& v) {
                               : (m == 3) ? DeviceMode::DN1 : (m == 4) ? DeviceMode::GEN : DeviceMode::DT2;
         s.profile = DeviceProfile::forMode(dm);
     }
-    // Migrate legacy "drum1" -> kicktom/snarehat (preserve VOL slot 15).
+    // Migrate legacy drum engines -> thump/alloy (preserve VOL slot 15).
+    // drum1: voice 0/4 (KICK) -> thump, else alloy. kicktom -> thump, snarehat -> alloy.
     for (int c = 0; c < 16; ++c) {
-        if (s.channelModule[static_cast<size_t>(c)] != "drum1") continue;
+        const std::string id = s.channelModule[static_cast<size_t>(c)];
+        if (id != "drum1" && id != "kicktom" && id != "snarehat") continue;
         const int voice = choiceIndex(6, s.channelParam[static_cast<size_t>(c)][1]);
-        const bool kick = (voice == 0 || voice == 4);
-        const std::string nid = kick ? "kicktom" : "snarehat";
+        const bool toThump = (id == "kicktom") || (id == "drum1" && (voice == 0 || voice == 4));
+        const std::string nid = toThump ? "thump" : "alloy";
         auto mod = createModule(nid);
         s.channelModule[static_cast<size_t>(c)] = nid;
         if (mod) {
@@ -250,7 +252,7 @@ Session SessionJson::fromVar(const juce::var& v) {
             for (int i = 0; i < 16; ++i)
                 s.channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
                     valueToNorm(mod->params()[i], mod->params()[i].def);
-            s.channelParam[static_cast<size_t>(c)][15] = keepVol;
+            s.channelParam[static_cast<size_t>(c)][7] = keepVol;  // legacy VOL (slot 15) -> new VOL (slot 7)
         }
     }
     return s;

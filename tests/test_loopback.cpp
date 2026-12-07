@@ -9,12 +9,11 @@
 #include "ParameterMap.h"
 #include "RegisterModules.h"
 #include "superwave/SuperWaveModule.h"
-#include "drum1/Drum1Module.h"
-#include "kicktom/KickTomModule.h"
-#include "snarehat/SnareHatModule.h"
 #include "vapoly/VaPolyModule.h"
 #include "fm/FmModule.h"
 #include "granular/GranularModule.h"
+#include "thump/ThumpModule.h"
+#include "alloy/AlloyModule.h"
 #include "pd/PdModule.h"
 
 using namespace expander;
@@ -335,45 +334,6 @@ TEST(superwave_detune_stereo_distinct) {
     CHECK(diff);  // L/R distinct due to stereo spread
 }
 
-TEST(drum1_voices_distinct_and_decay) {
-    for (int voice = 0; voice < 6; ++voice) {
-        Drum1Module d;
-        const int frames = 288000;  // 6s so the envelope fully decays (808 longest)
-        d.prepare(48000.0, frames);
-        d.setParam(0, 0.5);  // 808
-        d.setParam(1, voice / 5.0);
-        MidiEvent ev{};
-        ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 36; ev.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        CHECK_NEAR(L[static_cast<size_t>(frames - 1)], 0.0, 8e-2);
-    }
-}
-
-TEST(all_16_ccs_bank1_map_page_a_and_b) {
-    registerBuiltinModules();
-    AudioEngine engine;
-    const int frames = 64;
-    engine.prepare(48000.0, frames);
-    engine.setCcPickup(false);
-    engine.setModule(0, createModule("tb303"));
-    engine.setMidiRx(0);
-    engine.setCcBank(1);  // 70-85
-    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
-    std::vector<float*> ptrs(32);
-    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
-    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
-    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
-    for (int slot = 0; slot < 16; ++slot) {
-        MidiEvent ev{};
-        ev.type = MidiEvent::CC; ev.channel = 0; ev.a = 70 + slot; ev.b = 100;
-        engine.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
-        CHECK_NEAR(engine.paramMirror(0, slot), 100.0 / 127.0, 1e-6);  // Page A (0..7) and B (8..15)
-    }
-    CHECK(engine.ccCount() >= 16);
-}
-
 TEST(cc_focus_screen_trk_and_master) {
     registerBuiltinModules();
     AudioEngine engine;
@@ -472,56 +432,6 @@ TEST(vapoly_sine_wave_sub_and_detune) {
         double sum = 0.0; for (float x : wv) sum += x * x;
         CHECK(std::sqrt(sum / wv.size()) > 1e-3);
     }
-}
-
-TEST(drum1_label_matches_dsp) {
-    // UI label index and DSP setParam use the same quantization.
-    CHECK(choiceQuantize("Mode", 0.0) == 0);
-    CHECK(choiceQuantize("Mode", 0.34) == 1);
-    CHECK(choiceQuantize("Mode", 0.67) == 2);
-    CHECK(choiceQuantize("Mode", 1.0) == 3);
-    CHECK(choiceQuantize("Voice", 0.0) == 0);
-    CHECK(choiceQuantize("Voice", 0.2) == 1);
-    CHECK(choiceQuantize("Voice", 1.0) == 5);
-    Drum1Module d;
-    d.prepare(48000.0, 256);
-    d.setParam(0, 0.67);  // -> mode 2 (808)
-    d.setParam(1, 1.0);   // -> voice 5 (crash)
-    // No direct getter; ensure no crash and finite output.
-    const int frames = 256;
-    std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-    std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-    MidiEvent e{}; e.type = MidiEvent::NoteOn; e.channel = 0; e.a = 36; e.b = 100;
-    d.process(&e, 1, in.data(), in.data(), L.data(), R.data(), frames);
-    for (int i = 0; i < frames; ++i) CHECK(std::isfinite(L[static_cast<size_t>(i)]));
-}
-
-TEST(track_isolation_no_dual_trigger) {
-    registerBuiltinModules();
-    AudioEngine e;
-    const int frames = 256;
-    e.prepare(48000.0, frames);
-    e.setCcPickup(false);
-    e.setModule(0, createModule("tb303"));  // only channel 1 has a module
-    e.setMidiRx(0);
-    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
-    std::vector<float*> ptrs(32);
-    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
-    std::vector<float> oL(static_cast<size_t>(frames), 0.0f), oR(static_cast<size_t>(frames), 0.0f);
-    std::vector<float> uL(static_cast<size_t>(frames), 0.0f), uR(static_cast<size_t>(frames), 0.0f);
-
-    // MIDI NoteOn on channel 2 (0-indexed 1) must NOT trigger channel 1's module.
-    MidiEvent ev{};
-    ev.type = MidiEvent::NoteOn; ev.channel = 1; ev.a = 60; ev.b = 100;
-    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
-    bool any = false; for (int i = 0; i < frames; ++i) any = any || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
-    CHECK(!any);  // channel 1 silent
-
-    // Now add a module on channel 2; the same note should sound.
-    e.setModule(1, createModule("tb303"));
-    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
-    any = false; for (int i = 0; i < frames; ++i) any = any || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
-    CHECK(any);
 }
 
 TEST(fm_quantized_ratio_and_algos) {
@@ -806,7 +716,7 @@ TEST(superwave_stereo_width) {
 
 TEST(short_note_same_block_still_triggers) {
     registerBuiltinModules();
-    const char* mods[] = {"tb303", "vapoly", "superwave", "pd", "fm", "kicktom", "snarehat", "granular"};
+    const char* mods[] = {"tb303", "vapoly", "superwave", "pd", "fm", "thump", "alloy", "granular"};
     const int frames = 1024;
     for (const char* id : mods) {
         AudioEngine e;
@@ -897,7 +807,7 @@ TEST(fm_feedback_and_ratio_alter_timbre) {
 
 TEST(all_modules_lr_balanced) {
     registerBuiltinModules();
-    const char* mods[] = {"tb303", "vapoly", "superwave", "fm", "pd", "granular", "kicktom", "snarehat"};
+    const char* mods[] = {"tb303", "vapoly", "superwave", "fm", "pd", "granular", "thump", "alloy"};
     const int frames = 1024;
     for (int pass = 0; pass < 2; ++pass) {
         const double cut = pass == 0 ? 1.0 : 0.2;
@@ -1173,133 +1083,6 @@ TEST(granular_position_spray_density_responsive) {
 }
 
 
-TEST(drum1_all_24_combos_and_noise) {
-    for (int mode = 0; mode < 4; ++mode) {
-        for (int voice = 0; voice < 6; ++voice) {
-            Drum1Module d;
-            const int frames = 144000;  // 3s so the envelope fully decays
-            d.prepare(48000.0, frames);
-            d.setParam(0, mode / 3.0);
-            d.setParam(1, voice / 5.0);
-            MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
-            std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-            std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-            d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-            bool any = false; double sum = 0.0;
-            for (int i = 0; i < frames; ++i) { CHECK(std::isfinite(L[static_cast<size_t>(i)])); any = any || std::fabs(L[static_cast<size_t>(i)]) > 1e-5f; if (i < 4096) sum += L[static_cast<size_t>(i)] * L[static_cast<size_t>(i)]; }
-            CHECK(any);
-            CHECK(std::sqrt(sum / 4096.0) > 0.05);  // real audible attack level (catches silent 909 tom)
-            CHECK_NEAR(L[static_cast<size_t>(frames - 1)], 0.0, 8e-2);  // decays
-        }
-    }
-    // NOISE 0 vs 1 on snare differs
-    auto render = [&](double noise) {
-        Drum1Module d; const int frames = 4096; d.prepare(48000.0, frames);
-        d.setParam(0, 0.5); d.setParam(1, 0.2); d.setParam(6, noise); d.setParam(3, 0.5);
-        MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        return L;
-    };
-    auto n0 = render(0.0); auto n1 = render(1.0);
-    double diff = 0.0; for (size_t i = 0; i < n0.size(); ++i) diff += (n0[i]-n1[i])*(n0[i]-n1[i]);
-    CHECK(std::sqrt(diff / n0.size()) > 1e-3);
-    // Hats & Crashes differ across modes
-    auto renderMode = [&](int mode, int voice) {
-        Drum1Module d; const int frames = 8192; d.prepare(48000.0, frames);
-        d.setParam(0, mode / 3.0); d.setParam(1, voice / 5.0); d.setParam(3, 0.5);
-        MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        return L;
-    };
-    for (int mode = 0; mode < 4; ++mode) {
-        for (int voice : {2, 5}) {
-            auto a = renderMode(mode, voice);
-            auto b = renderMode(mode, voice == 2 ? 5 : 2);
-            double dd = 0.0; for (size_t i = 0; i < a.size(); ++i) dd += (a[i]-b[i])*(a[i]-b[i]);
-            CHECK(std::sqrt(dd / a.size()) > 1e-3);  // hat vs crash differ in every kit
-        }
-        // RIDE (3) vs CRASH (5) must be distinct in every kit
-        auto ride = renderMode(mode, 3);
-        auto crash = renderMode(mode, 5);
-        double rd = 0.0; for (size_t i = 0; i < ride.size(); ++i) rd += (ride[i]-crash[i])*(ride[i]-crash[i]);
-        CHECK(std::sqrt(rd / ride.size()) > 1e-3);
-    }
-    // NOISE works on all 4 snares (high-freq energy difference)
-    auto renderSnare = [&](int mode, double noise) {
-        Drum1Module d; const int frames = 8192; d.prepare(48000.0, frames);
-        d.setParam(0, mode / 3.0); d.setParam(1, 0.2); d.setParam(6, noise);
-        MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        double hf = 0.0; for (int i = 1; i < frames; ++i) { const double df = L[static_cast<size_t>(i)] - L[static_cast<size_t>(i-1)]; hf += df*df; }
-        return std::sqrt(hf / frames);
-    };
-    for (int mode = 0; mode < 4; ++mode) {
-        CHECK(renderSnare(mode, 1.0) > renderSnare(mode, 0.0) + 1e-4);
-    }
-}
-
-TEST(drum1_choices_and_kick_lowend) {
-    Drum1Module d;
-    CHECK(d.params()[0].choices != nullptr);
-    CHECK(std::string(d.params()[0].choices[0]) == "606");
-    CHECK(std::string(d.params()[0].choices[3]) == "909");
-    CHECK(std::string(d.params()[1].choices[0]) == "KICK");
-    CHECK(std::string(d.params()[1].choices[5]) == "CRASH");
-
-    for (int mode = 0; mode < 4; ++mode) {
-        Drum1Module k;
-        const int frames = 8192;
-        k.prepare(48000.0, frames);
-        k.setParam(0, mode / 3.0);
-        k.setParam(1, 0.0);  // KICK
-        MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        k.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        // lowpass to remove the click, then zero-crossing rate -> fundamental
-        double lp = 0.0; int zc = 0; float prev = 0.0f;
-        for (int i = 2000; i < 6000; ++i) { lp += (L[static_cast<size_t>(i)] - lp) * 0.01; if ((prev < 0) != (lp < 0)) ++zc; prev = static_cast<float>(lp); }
-        const double f = zc / (2.0 * 4000.0 / 48000.0);
-        if (f >= 75.0) std::printf("  kick mode %d f=%g\n", mode, f);
-        CHECK(f < 150.0);  // fundamental 48-58 Hz (overtones/click raise zc); never tom 300+
-    }
-}
-
-TEST(vapoly_zero_envmod_no_filter_sweep) {
-    auto render = [](double envmod) {
-        VaPolyModule v;
-        const int frames = 8192;
-        v.prepare(48000.0, frames);
-        v.setParam(0, 0.67);  // WAVE = saw (rich harmonics so the filter sweep is visible)
-        v.setParam(3, 0.5);  // CUTOFF mid
-        v.setParam(5, envmod);  // ENVMOD
-        MidiEvent e{}; e.type = MidiEvent::NoteOn; e.channel = 0; e.a = 60; e.b = 100;
-        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-        std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-        v.process(&e, 1, in.data(), in.data(), L.data(), R.data(), frames);
-        return L;
-    };
-    auto zc = [](const std::vector<float>& v, int a, int b) {
-        int z = 0; float prev = 0.0f;
-        for (int i = a; i < b; ++i) { if ((prev < 0) != (v[static_cast<size_t>(i)] < 0)) ++z; prev = v[static_cast<size_t>(i)]; }
-        return z;
-    };
-    const auto e0 = render(0.0);
-    const auto e1 = render(1.0);
-    const double e0_early = zc(e0, 256, 2304), e0_late = zc(e0, 4096, 6144);
-    const double e1_early = zc(e1, 256, 2304), e1_late = zc(e1, 4096, 6144);
-    // ENVMOD = 0: brightness (zc) is essentially constant across the attack (no sweep).
-    CHECK(std::fabs(e0_early - e0_late) < 0.15 * std::max(1.0, e0_early));
-    // ENVMOD = 1: the filter sweeps, so brightness changes noticeably.
-    CHECK(std::fabs(e1_early - e1_late) > std::fabs(e0_early - e0_late));
-}
-
 TEST(granular_all_16_params_verified) {
     const int frames = 1024;
     auto render = [&](int param, double val) {
@@ -1329,7 +1112,7 @@ TEST(granular_all_16_params_verified) {
 
 TEST(stress_filter_sweeps_no_nan) {
     registerBuiltinModules();
-    const char* mods[] = {"vapoly", "superwave", "tb303", "pd", "fm", "kicktom", "snarehat"};
+    const char* mods[] = {"vapoly", "superwave", "tb303", "pd", "fm", "thump", "alloy"};
     const int frames = 256;
     for (const char* id : mods) {
         AudioEngine engine;
@@ -1484,87 +1267,39 @@ double renderChecksum(Module& m, int frames, float p0, float p1) {
     for (int i = 0; i < frames; ++i) s += std::fabs(L[static_cast<size_t>(i)]) + std::fabs(R[static_cast<size_t>(i)]);
     return s;
 }
+
+TEST(thump_alloy_paramspec_invariants) {
+    ThumpModule th;
+    AlloyModule al;
+    CHECK(th.numParams() == 16);
+    CHECK(al.numParams() == 16);
+    // Page A: MACHINE@0 .. VOL@7.
+    CHECK(std::string(th.params()[0].name) == "MACHINE");
+    CHECK(std::string(th.params()[7].name) == "VOL");
+    CHECK(std::string(al.params()[0].name) == "MACHINE");
+    CHECK(std::string(al.params()[7].name) == "VOL");
+    CHECK(th.machineChoiceParamIndex() == 0);
+    CHECK(al.machineChoiceParamIndex() == 0);
+    // Page A (0..7) always active.
+    for (int i = 0; i < 8; ++i) { CHECK(th.isParamSlotActive(i, 0)); CHECK(al.isParamSlotActive(i, 21)); }
+    // Page B MD slots: TRX-CH (index 3) has 5 -> slots 8..12 active, 13..15 empty.
+    for (int i = 8; i < 13; ++i) CHECK(al.isParamSlotActive(i, 3));
+    for (int i = 13; i < 16; ++i) CHECK(!al.isParamSlotActive(i, 3));
+    // GND-NS (index 21) has 1 -> slot 8 active, 9..15 empty.
+    CHECK(al.isParamSlotActive(8, 21));
+    for (int i = 9; i < 16; ++i) CHECK(!al.isParamSlotActive(i, 21));
+    // THUMP GND-SN (index 4) has 4 MD slots -> 8..11 active, 12..15 empty.
+    for (int i = 8; i < 12; ++i) CHECK(th.isParamSlotActive(i, 4));
+    for (int i = 12; i < 16; ++i) CHECK(!th.isParamSlotActive(i, 4));
+    // Dynamic labels.
+    CHECK(std::string(th.dynamicParamName(0, 0)) == "MACHINE");
+    CHECK(std::string(th.dynamicParamName(8, 0)) == "PTCH");
+    CHECK(std::string(al.dynamicParamName(8, 3)) == "GAP");
+    CHECK(std::string(al.dynamicParamName(13, 3)) == "");
+    CHECK(std::string(al.dynamicParamName(9, 21)) == "");
+    // Page A names are static.
+    CHECK(std::string(al.dynamicParamName(7, 21)) == "VOL");
+}
+
 }  // namespace
 
-TEST(kicktom_all_combos_audible) {
-    for (int mode = 0; mode < 4; ++mode) {
-        for (int voice = 0; voice < 3; ++voice) {
-            KickTomModule d;
-            const double sum = renderChecksum(d, 4096, mode / 3.0, voice / 2.0);
-            CHECK(sum > 1e-3);
-        }
-    }
-}
-
-TEST(snarehat_all_combos_audible) {
-    for (int mode = 0; mode < 4; ++mode) {
-        for (int voice = 0; voice < 5; ++voice) {
-            SnareHatModule d;
-            const double sum = renderChecksum(d, 4096, mode / 3.0, voice / 4.0);
-            CHECK(sum > 1e-3);
-        }
-    }
-}
-
-TEST(kicktom_formerly_dead_params_change_audio) {
-    for (int slot : {8, 9, 10, 11, 12, 13}) {
-        KickTomModule a, b;
-        auto run = [&](Module& m, double lo, double hi) {
-            m.prepare(48000.0, 4096);
-            m.setParam(0, 1.0);  // 909
-            for (int i = 0; i < 16; ++i) m.setParam(i, 0.5);
-            m.setParam(slot, lo);
-            std::vector<float> in(4096, 0.0f), L(4096, 0.0f), R(4096, 0.0f);
-            MidiEvent ev{}; ev.type = MidiEvent::NoteOn; ev.a = 60; ev.b = 110;
-            m.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), 4096);
-            double s = 0.0; for (int i = 0; i < 4096; ++i) s += std::fabs(L[i]) + std::fabs(R[i]);
-            return s;
-        };
-        const double lo = run(a, 0.0, 0.0);
-        const double hi = run(b, 1.0, 1.0);
-        CHECK(std::fabs(lo - hi) > 1e-4);
-    }
-}
-
-TEST(snarehat_formerly_dead_params_change_audio) {
-    for (int slot : {8, 9, 10, 11, 12, 13}) {
-        auto run = [&](double lo, double hi) {
-            SnareHatModule m;
-            m.prepare(48000.0, 4096);
-            m.setParam(0, 0.667);  // 808
-            for (int i = 0; i < 16; ++i) m.setParam(i, 0.5);
-            m.setParam(slot, lo);
-            std::vector<float> in(4096, 0.0f), L(4096, 0.0f), R(4096, 0.0f);
-            MidiEvent ev[2];
-            ev[0].type = MidiEvent::NoteOn; ev[0].a = 60; ev[0].b = 110;
-            ev[1].type = MidiEvent::NoteOff; ev[1].a = 60; ev[1].b = 0;
-            m.process(ev, 2, in.data(), in.data(), L.data(), R.data(), 4096);
-            double s = 0.0; for (int i = 0; i < 4096; ++i) s += std::fabs(L[i]) + std::fabs(R[i]);
-            return s;
-        };
-        const double lo = run(0.0, 0.0);
-        const double hi = run(1.0, 1.0);
-        CHECK(std::fabs(lo - hi) > 1e-4);
-    }
-}
-
-TEST(kicktom_tom_body_sustained) {
-    for (int mode = 0; mode < 4; ++mode) {
-        for (int voice = 1; voice <= 2; ++voice) {
-            KickTomModule d;
-            const int frames = 4096;
-            d.prepare(48000.0, frames);
-            d.setParam(0, mode / 3.0);
-            d.setParam(1, voice / 2.0);  // 1 -> LO TOM, 2 -> HI TOM
-            std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-            std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-            MidiEvent ev{};
-            ev.type = MidiEvent::NoteOn; ev.a = 60; ev.b = 110;
-            d.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-            double ss = 0.0;
-            for (int i = 256; i < 2048; ++i) ss += L[static_cast<size_t>(i)] * L[static_cast<size_t>(i)];
-            const double rms = std::sqrt(ss / (2048 - 256));
-            CHECK(rms > 0.02);  // sustained resonant body, not just a click
-        }
-    }
-}

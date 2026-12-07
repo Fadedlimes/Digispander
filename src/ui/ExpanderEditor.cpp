@@ -682,7 +682,13 @@ void ExpanderEditor::drawMapModal() {
         const int ly = by + 26 + row * 22;
         int cc = engine_.slotCc(selectedChannel_, i);
         if (cc < 0) cc = ccForSlot(session_.ccBank, i);
-        const juce::String nm = (m && i < m->numParams()) ? juce::String(m->params()[i].name) : juce::String("----");
+        const int mChoice = currentMachineChoice();
+        const bool mdSlot = (m && m->machineChoiceParamIndex() >= 0);
+        const bool active = !(mdSlot && !m->isParamSlotActive(i, mChoice));
+        const juce::String nm = !active ? juce::String("---")
+                                        : mdSlot ? juce::String(m->dynamicParamName(i, mChoice))
+                                        : (m && i < m->numParams()) ? juce::String(m->params()[i].name)
+                                        : juce::String("----");
         const juce::String line = "CC" + juce::String(cc) + " " + nm;
         if (i == mapIndex_) { R(lx - 2, ly - 2, 168, 14, true); T(lx, ly, line, false); }
         else T(lx, ly, line, true);
@@ -1030,6 +1036,17 @@ void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
         if (std::abs(py - prevY) > 2) vline(x + 1 + i, std::min(py, prevY), std::abs(py - prevY));
         prevY = py;
     }
+}
+
+int ExpanderEditor::currentMachineChoice() const {
+    const Module* m = engine_.module(selectedChannel_);
+    if (m == nullptr) return 0;
+    const int mSlot = m->machineChoiceParamIndex();
+    if (mSlot < 0 || mSlot >= 16) return 0;
+    float v = engine_.paramMirror(selectedChannel_, mSlot);
+    if (v < 0.0f)
+        v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(mSlot)]);
+    return choiceIndex(m->params()[static_cast<size_t>(mSlot)].numChoices, v);
 }
 
 juce::String ExpanderEditor::choiceLabel(const ParamSpec& ps, float v) const {
@@ -1549,13 +1566,22 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             addHit(x, y, tw, th, H_TRACKSELECT, i);
         }
     } else if (tab_ == 1) {
+        const int mSlot = (mod != nullptr) ? mod->machineChoiceParamIndex() : -1;
+        const int mChoice = currentMachineChoice();
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
             const int x = 6 + col * 118;
             const int y = bodyY + row * 126;
             const int idx = page_ * 8 + i;
             const ParamSpec* ps = (mod != nullptr && idx < mod->numParams()) ? &mod->params()[idx] : nullptr;
-            text(x, y, ps ? ps->name : "----");
+            const bool md = (mSlot >= 0);
+            if (md && !mod->isParamSlotActive(idx, mChoice)) {
+                rect(x, y + 12, 108, 60);  // authentic empty MD box: border only
+                continue;
+            }
+            const char* nm = md ? mod->dynamicParamName(idx, mChoice)
+                                : (ps ? ps->name : "----");
+            text(x, y, nm);
             float v = 0.0f;
             if (mod != nullptr) {
                 v = engine_.paramMirror(selectedChannel_, idx);
@@ -1571,7 +1597,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 drawChoiceLabel(x, y + 12, 108, 60, choiceLabel(*ps, v));
             else
                 drawWidget(ps ? ps->hint : WidgetHint::Dial, x, y + 12, 108, 60, v, idx);
-            const juce::String ro = ps ? valueReadout(*ps, v) : juce::String("--");
+            const juce::String ro = (md && idx >= 8) ? (juce::String(static_cast<int>(std::lround(v * 127.0f))))
+                                                     : (ps ? valueReadout(*ps, v) : juce::String("--"));
             text(x, y + 78, ro);
             text(x + 66, y + 78, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
             const juce::String sbd = lfoBadge(selectedChannel_, idx);
@@ -1979,6 +2006,12 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO) {
+                if (h.action == H_PARAM && tab_ == 1) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
+                        !m->isParamSlotActive(h.arg, currentMachineChoice()))
+                        return;  // inactive MD slot: ignore clicks
+                }
                 dragParam_ = h.arg;
                 dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : 4;
                 const float v = std::clamp(static_cast<float>(x - h.x) / h.w, 0.0f, 1.0f);
@@ -2016,6 +2049,12 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     const int x = vx(e.x);
     const float v = std::clamp(static_cast<float>(x - (4 + (dragParam_ % 4) * 79)) / 72.0f, 0.0f, 1.0f);
     if (dragKind_ == 1 && (tab_ == 1 || tab_ == 2)) {
+        if (tab_ == 1) {
+            const Module* m = engine_.module(selectedChannel_);
+            if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
+                !m->isParamSlotActive(dragParam_, currentMachineChoice()))
+                return;  // inactive MD slot
+        }
         if (tab_ == 2) {
             engine_.setChannelArpParam(selectedChannel_, dragParam_, v);
         } else {

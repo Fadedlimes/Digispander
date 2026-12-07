@@ -364,9 +364,16 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             }
             uint16_t mask = 0;
             const int np = mod->numParams();
+            const int mSlot = mod->machineChoiceParamIndex();
+            int mChoice = 0;
+            if (mSlot >= 0 && mSlot < 16) {
+                const int nc = mod->params()[static_cast<size_t>(mSlot)].numChoices;
+                mChoice = choiceIndex(nc, baseParam_[static_cast<size_t>(c)][static_cast<size_t>(mSlot)]);
+            }
             for (int s = 0; s < 16; ++s) {
                 const bool discrete = (s < np) &&
-                    (mod->params()[s].hint == WidgetHint::Choice || mod->params()[s].hint == WidgetHint::PdCurve);
+                    (mod->params()[s].hint == WidgetHint::Choice || mod->params()[s].hint == WidgetHint::PdCurve ||
+                     (mSlot >= 0 && !mod->isParamSlotActive(s, mChoice)));
                 if (!discrete && std::fabs(synthDelta[s]) > 1e-6f) {
                     mod->setParam(s, std::clamp(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)] + synthDelta[s], 0.0f, 1.0f));
                     mask |= static_cast<uint16_t>(1u << s);

@@ -76,6 +76,7 @@ private:
     void drawLfoWave(int x, int y, int w, int h, int wave);
     juce::String choiceLabel(const ParamSpec& ps, float v) const;
     juce::String valueReadout(const ParamSpec& ps, float v) const;
+    int currentMachineChoice() const;
 
     // Coordinate un-projection.
     int vx(int windowX) const;

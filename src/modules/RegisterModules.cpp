@@ -8,8 +8,8 @@
 #include "fm/FmModule.h"
 #include "pd/PdModule.h"
 #include "granular/GranularModule.h"
-#include "kicktom/KickTomModule.h"
-#include "snarehat/SnareHatModule.h"
+#include "thump/ThumpModule.h"
+#include "alloy/AlloyModule.h"
 #include "superwave/SuperWaveModule.h"
 
 namespace expander {
@@ -20,8 +20,8 @@ void registerBuiltinModules() {
     registerModule("fm", [] { return std::unique_ptr<Module>(new FmModule()); });
     registerModule("pd", [] { return std::unique_ptr<Module>(new PdModule()); });
     registerModule("granular", [] { return std::unique_ptr<Module>(new GranularModule()); });
-    registerModule("kicktom", [] { return std::unique_ptr<Module>(new KickTomModule()); });
-    registerModule("snarehat", [] { return std::unique_ptr<Module>(new SnareHatModule()); });
+    registerModule("thump", [] { return std::unique_ptr<Module>(new ThumpModule()); });
+    registerModule("alloy", [] { return std::unique_ptr<Module>(new AlloyModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
 }
 

@@ -51,5 +51,5 @@ registerModule("mymodule", [] { return std::unique_ptr<Module>(new MyModule()); 
   `process`.
 - A module can be mono or poly; the channel applies gain/pan and sends after
   `process`.
-- Reuse existing engines where possible (Open303 for the 303, Simple606 voices
-  for drums) rather than re-deriving DSP.
+- Reuse existing engines where possible (Open303 for the 303, OP-XY-MNMD
+  Machinedrum voices for drums) rather than re-deriving DSP.

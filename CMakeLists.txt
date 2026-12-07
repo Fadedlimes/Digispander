@@ -16,10 +16,6 @@ endif()
 # ---- Vendored pure-C++ DSP (self-contained; override to use local checkouts) ----
 set(EXPANDER_SIMPLE303_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Simple303_DSPCode"
     CACHE PATH "Open303/rosic DSP (vendored)")
-set(EXPANDER_SIMPLE606_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Simple606_Source"
-    CACHE PATH "Simple606 drum voices (vendored)")
-set(EXPANDER_SIMPLEX0X_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SimpleX0X_DSP"
-    CACHE PATH "SimpleX0X 808/909 engines (vendored)")
 
 # ---- JUCE (reuse a local checkout if present, else fetch) -------------------
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../Simple303/_deps/juce-src/CMakeLists.txt")
@@ -57,9 +53,10 @@ add_library(expander_core STATIC
     src/modules/fm/FmModule.cpp
     src/modules/pd/PdModule.cpp
     src/modules/granular/GranularModule.cpp
-    src/modules/drum1/Drum1Module.cpp
-    src/modules/kicktom/KickTomModule.cpp
-    src/modules/snarehat/SnareHatModule.cpp
+    src/modules/thump/ThumpModule.cpp
+    src/modules/alloy/AlloyModule.cpp
+    src/modules/md/MdMachines.cpp
+    src/modules/md/MdVoiceRunner.cpp
     src/modules/superwave/SuperWaveModule.cpp
     src/app/AudioEngine.cpp
     ${ROSIC_SOURCES}
@@ -69,13 +66,15 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core
     ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/md
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/voices
     ${EXPANDER_SIMPLE303_DIR}
 )
 target_include_directories(expander_core PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/drum1/shim
-    ${EXPANDER_SIMPLE606_DIR}
-    ${EXPANDER_SIMPLEX0X_DIR}
+    ${EXPANDER_SIMPLE303_DIR}
 )
 
 target_compile_definitions(expander_core PUBLIC _USE_MATH_DEFINES NOMINMAX)
@@ -185,6 +184,7 @@ add_executable(expander_tests
     tests/test_cc_isolation.cpp
     tests/test_lfo.cpp
     tests/test_calibration.cpp
+    tests/test_md_dsp.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp
@@ -206,9 +206,6 @@ target_include_directories(expander_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/viz
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/drum1/shim
-    ${EXPANDER_SIMPLE606_DIR}
-    ${EXPANDER_SIMPLEX0X_DIR}
     ${EXPANDER_SIMPLE303_DIR}
 )
 

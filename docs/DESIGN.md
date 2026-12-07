@@ -28,7 +28,8 @@ extras fill slots 4–6.
 
 ## 3. Single-voice-per-track discipline; cross-track granular; pre-fader SCS
 
-- `drum1` is **one voice per track** (no polyphony) — a drum machine, not a synth.
+- `thump` and `alloy` are **one voice per track** (no polyphony) — drum machines,
+  not synths.
 - `granular` is the one module that **taps another track's audio** (`SRC`) and is
   therefore cross-track; the engine mutes the tapped track's dry mix to avoid
   double-triggering.

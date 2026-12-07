@@ -22,8 +22,9 @@ blindly on the Digitakt's `AMP` page.
 ## Module list
 
 `tb303` (mono acid), `vapoly` (VA poly), `fm` (3/4-op FM), `pd` (phase
-distortion), `granular` (consumes Digitakt track audio), `drum1` (single-voice
-606/707/808/909), `superwave` (polyphonic super-wave VA: Saw/Square/Tri).
+distortion), `granular` (consumes Digitakt track audio), `thump` (10 kick/tom
+Machinedrum voices) and `alloy` (22 snare/hat/cymbal/perc Machinedrum voices),
+`superwave` (polyphonic super-wave VA: Saw/Square/Tri).
 
 ## TB-303 (`tb303`)
 
@@ -140,29 +141,25 @@ textures. Hann-windowed grains (no boundary clicks).
 | B | FEEDBACK | 30 | 0..0.9 | 0.2 |
 | B | VOL | 31 | -60..0 dB | 0 |
 
-## Single-voice Drum (`drum1`)
+## Machinedrum voices (`thump` / `alloy`)
 
-Mode 0=606, 1=707, 2=808, 3=909. Voice 0=kick, 1=snare, 2=hat, 3=ride, 4=tom,
-5=crash.
+`thump` (10 kick/tom machines) and `alloy` (22 snare/hat/cymbal/perc machines)
+wrap the OP-XY-MNMD DSP. Page A (CC 16..23) are the 8 machine slots with dynamic
+labels (empty machines show blank boxes); Page B (CC 24..31) is the shared Page B.
+MACHINE (CC 24) selects the machine; TUNE 25, HPF 26, LPF 27, SRR 28, VEL SENS 29,
+PAN 30, VOL 31.
 
 | Page | Knob | CC | Range | Def |
 |------|------|----|-------|-----|
-| A | Mode | 16 | 0..3 | 2 (808) |
-| A | Voice | 17 | 0..5 | 0 (kick) |
-| A | Tune | 18 | -12..12 semitones | 0 |
-| A | Decay | 19 | 0..1 | 0.5 |
-| A | Tone | 20 | 0..1 | 0.5 |
-| A | Snap | 21 | 0..1 | 0.5 |
-| A | Drive | 22 | 0..1 | 0.2 |
-| A | Noise | 23 | 0..1 | 0.5 |
-| B | Body | 24 | 0..1 | 0.5 |
-| B | Metal | 25 | 0..1 | 0.5 |
-| B | PitchEnv | 26 | 0..1 | 0.5 |
-| B | AmpA | 27 | 0.1..50 ms | 2 |
-| B | AmpR | 28 | 10..2000 ms | 200 |
-| B | Pan | 29 | -1..1 | 0 |
-| B | Level | 30 | -60..0 dB | 0 |
-| B | Accent | 31 | 0..1 | 0 |
+| A | MACHINE | 16 | 0..9 (thump) / 0..21 (alloy) | 0 |
+| A | DRIVE | 17 | 0..1 | 0 |
+| A | HPF | 18 | 20..2000 (thump) / 20..12000 (alloy) | 20 |
+| A | LPF | 19 | 400..20000 | 20000 |
+| A | SRR | 20 | 0..1 | 0 |
+| A | VEL SENS | 21 | 0..1 | 0.5 |
+| A | PAN | 22 | -1..1 | 0 |
+| A | VOL | 23 | -60..0 dB | -2 |
+| B | P1..P8 (MD slots) | 24..31 | 0..127 | machine 0 defaults |
 
 ## SuperWave (`superwave`)
 

@@ -75,6 +75,16 @@ public:
     virtual int audioSourceTrack() const { return 0; }
     // Pitched synths host the Page-C arpeggiator; drums/granular opt out.
     virtual bool supportsArp() const { return true; }
+    // Dynamic Page-A slots (MD machines): index of the MACHINE choice param, or -1.
+    virtual int machineChoiceParamIndex() const { return -1; }
+    // Whether Page-A slot `index` is active for the given machine choice.
+    virtual bool isParamSlotActive(int index, int /*machineChoice*/) const {
+        return index >= 0 && index < numParams();
+    }
+    // Display name for a slot (dynamic for MD Page A), "" when inactive.
+    virtual const char* dynamicParamName(int index, int /*machineChoice*/) const {
+        return (index >= 0 && index < numParams()) ? params()[index].name : "";
+    }
     virtual void reset() = 0;
 };
 

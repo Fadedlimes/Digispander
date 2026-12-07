@@ -82,10 +82,10 @@ ctest --test-dir build --output-on-failure
 ```
 src/core/      Module SDK, Channel, Arpeggiator, MIDI ring, param/CC map, Session, plugins
 src/fx/        EQ, drive, delay, reverb, compressor, biquad
-src/modules/   tb303, vapoly, fm, pd, granular, drum1, superwave
+src/modules/   tb303, vapoly, fm, pd, granular, thump, alloy, superwave
 src/app/       AudioEngine, AudioBackend (JackAudioIO + JuceAudioIO), MIDI, app shell, probe
 src/ui/        1-bit pixel renderer (WidgetHint auto-rendering, preset browser)
-third_party/   vendored Open303/rosic, Simple606, SimpleX0X DSP (+ notices)
+third_party/   vendored Open303/rosic, OP-XY-MNMD Machinedrum DSP (+ notices)
 tests/         hardware-free unit + loopback tests
 ```
 

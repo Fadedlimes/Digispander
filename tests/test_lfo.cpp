@@ -100,13 +100,43 @@ TEST(lfo_choice_guard) {
     AudioEngine e;
     const int frames = 256;
     e.prepare(48000.0, frames);
-    e.setModule(0, createModule("kicktom"));
+    e.setModule(0, createModule("thump"));
     e.setChannelParam(0, 0, 1.0);  // MODE (Choice) base
     const float baseMirror = e.paramMirror(0, 0);
     e.setChannelLfoParam(0, 0, 1.0 / 24.0);  // DEST slot 0 (Choice)
     e.setChannelLfoParam(0, 7, 1.0);
     (void)renderBlock(e, frames);
     CHECK_NEAR(e.paramMirror(0, 0), baseMirror, 1e-6);  // Choice untouched
+}
+
+TEST(lfo_skips_inactive_md_slots) {
+    registerBuiltinModules();
+    const int frames = 256;
+    auto run = [&](int destSlot, bool lfoOn) {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setModule(0, createModule("alloy"));
+        e.setChannelParam(0, 0, 1.0);  // MACHINE = GND-NS (index 21, 1 MD slot)
+        if (lfoOn) {
+            e.setChannelLfoParam(0, 0, static_cast<double>(destSlot + 1) / 24.0);
+            e.setChannelLfoParam(0, 7, 1.0);  // DEPTH +1
+        }
+        std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+        std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+        MidiEvent ev{};
+        ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
+        e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        double s = 0.0;
+        for (int i = 0; i < frames; ++i) s += std::fabs(oL[static_cast<size_t>(i)]);
+        return s;
+    };
+    const double base = run(9, false);
+    const double inactive = run(9, true);  // LFO -> inactive Page B slot 9
+    CHECK_NEAR(base, inactive, 1e-6);      // inactive slot never modulated
+    const double active = run(8, true);    // LFO -> active Page B slot 8 (DEC)
+    CHECK(std::fabs(active - base) > 1e-6);
 }
 
 TEST(lfo_cc_lock_blocks_target) {

@@ -159,7 +159,7 @@ TEST(cc_pickup_soft_takeover) {
     const int frames = 64;
     e.prepare(48000.0, frames);
     e.setCcPickup(false);
-    e.setModule(0, createModule("kicktom"));
+    e.setModule(0, createModule("thump"));
     e.setMidiRx(0);
     e.setCcFocus(1);     // SCREEN
     e.setActiveTab(0);   // SYNTH
@@ -187,7 +187,7 @@ TEST(cc_pickup_disabled_direct) {
     const int frames = 64;
     e.prepare(48000.0, frames);
     e.setCcPickup(false);
-    e.setModule(0, createModule("kicktom"));
+    e.setModule(0, createModule("thump"));
     e.setMidiRx(0);
     e.setCcFocus(1);
     e.setActiveTab(0);

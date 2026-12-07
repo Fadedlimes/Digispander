@@ -408,9 +408,9 @@ int main() {
         CHECK(SessionJson::save(s, file));  // createDirectory() must make base/deep
         CHECK(file.existsAsFile());
         Session t = SessionJson::load(file);
-        CHECK(t.channelModule[0] == "kicktom");   // migrated from drum1 (KICK)
-        CHECK(t.channelModule[2] == "snarehat");  // migrated from drum1 (SNARE)
-        CHECK(std::fabs(t.channelParam[0][15] - 1.0) < 1e-6);  // VOL preserved
+        CHECK(t.channelModule[0] == "thump");   // migrated from drum1 (KICK)
+        CHECK(t.channelModule[2] == "alloy");  // migrated from drum1 (SNARE)
+        CHECK(std::fabs(t.channelParam[0][7] - 1.0) < 1e-6);  // VOL preserved (slot 7)
 
         AudioEngine e;
         for (int c = 0; c < kNumChannels; ++c) {
@@ -420,11 +420,11 @@ int main() {
         }
         e.prepare(48000.0, 1024);  // AFTER apply, like audio_->start()
 
-        CHECK(e.module(0) != nullptr && std::string(e.module(0)->id()) == "kicktom");
-        CHECK(std::fabs(e.paramMirror(0, 0) - 1.0f) < 1e-6f);   // kicktom MODE 909
-        CHECK(std::fabs(e.paramMirror(0, 15) - 1.0f) < 1e-6f);  // VOL preserved
-        CHECK(e.module(2) != nullptr && std::string(e.module(2)->id()) == "snarehat");
-        CHECK(std::fabs(e.paramMirror(2, 15) - 1.0f) < 1e-6f);  // VOL preserved
+        CHECK(e.module(0) != nullptr && std::string(e.module(0)->id()) == "thump");
+        CHECK(std::fabs(e.paramMirror(0, 0) - 0.0f) < 1e-6f);   // thump MACHINE default 0
+        CHECK(std::fabs(e.paramMirror(0, 7) - 1.0f) < 1e-6f);   // VOL preserved (slot 7)
+        CHECK(e.module(2) != nullptr && std::string(e.module(2)->id()) == "alloy");
+        CHECK(std::fabs(e.paramMirror(2, 7) - 1.0f) < 1e-6f);   // VOL preserved (slot 7)
 
         const int frames = 1024;
         std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
@@ -442,6 +442,30 @@ int main() {
             peak = std::max(peak, std::max(std::fabs(oL[static_cast<size_t>(i)]), std::fabs(oR[static_cast<size_t>(i)])));
         CHECK(peak > 0.1f);  // full-level VOL=1.0 audio, not -30 dB
 
+        base.deleteRecursively();
+    }
+
+    // Legacy kicktom/snarehat migration -> thump/alloy (preserve VOL).
+    {
+        Session s;
+        s.reset();
+        s.channelModule[0] = "kicktom";
+        s.channelParam[0][15] = 0.5;
+        s.channelModule[1] = "snarehat";
+        s.channelParam[1][15] = 0.25;
+        const juce::File base =
+            juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("expander_md_mig2_" +
+                              juce::String(static_cast<int>(std::chrono::steady_clock::now()
+                                                                 .time_since_epoch()
+                                                                 .count())));
+        const juce::File file = base.getChildFile("deep").getChildFile("session.json");
+        CHECK(SessionJson::save(s, file));
+        Session t = SessionJson::load(file);
+        CHECK(t.channelModule[0] == "thump");
+        CHECK(t.channelModule[1] == "alloy");
+        CHECK(std::fabs(t.channelParam[0][7] - 0.5) < 1e-6);
+        CHECK(std::fabs(t.channelParam[1][7] - 0.25) < 1e-6);
         base.deleteRecursively();
     }
 
