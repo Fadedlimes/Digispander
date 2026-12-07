@@ -2216,6 +2216,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             const int py0 = 322;
             if (p == lfoPage_) { rect(pipx, py0, 14, 14); text(pipx + 4, py0 + 3, p == 0 ? "1" : "2"); }
             else rect(pipx + 1, py0 + 1, 11, 11);
+            addHit(pipx, py0, 15, 15, H_PAGE, 0);
         }
     } else if (tab_ == 4) {
         const char* names[8] = {"LVL", "LOW", "MID", "HI", "DRV", "DLY", "REV", "PAN"};
