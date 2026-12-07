@@ -258,7 +258,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
                     });
                     return;
                 }
-                if (arg == 8) { palModal_ = true; repaint(); return; }
+                if (arg == 8) { optModal_ = false; palModal_ = true; repaint(); return; }
                 if (arg == 106) { session_.recordingsDir.clear(); repaint(); return; }
                 if (arg == 107) { session_.wavetablesDir.clear(); repaint(); return; }
                 switch (arg) {
@@ -474,13 +474,14 @@ void ExpanderEditor::drawPalModal() {
     for (int i=0;i<6;++i) {
         const int ry=by+80+i*22;
         T(bx+10,ry,labels[i],true);
-        // slider bar
-        const int sx=bx+60, sw=260, sy=ry+2, sh=8;
+        const int sx=bx+60, sw=160, sy=ry+2, sh=10;
+        // track bar (bordered)
         R(sx,sy,sw,sh,false);
-        int vx = sx + (*vals[i])*sw/255;
-        R(vx-1,sy-1,3,sh+2,true);
+        // fill
+        int fillW = (*vals[i])*sw/255;
+        R(sx,sy,fillW,sh,true);
         T(sx+sw+6,ry,juce::String(*vals[i]),true);
-        addHit(sx,sy-2,sw,sh+4,H_PAL,i);
+        addHit(sx,sy,sw,sh,H_PAL,i);
     }
     // swap/close
     T(bx+10,by+bh-20,"[SWAP]",true);
@@ -531,8 +532,15 @@ void ExpanderEditor::drawOptModal() {
             default: val = ""; break;
         }
         T(bx + 10, ry, rows[i], !sel);
-        T(bx + 150, ry, val, !sel);
-        T(bx + 210, ry, hints[i], !sel);
+        juce::String v = val; if (v.length() > 12) v = v.substring(v.length() - 12);
+        T(bx + 118, ry, v, !sel);
+        if (i == 6 || i == 7) {
+            T(bx + 206, ry, "[PICK]", !sel);
+            T(bx + 252, ry, "[RST]", !sel);
+            T(bx + 294, ry, (i == 6 ? "REC PATH" : "WT PATH"), !sel);
+        } else {
+            T(bx + 206, ry, hints[i], !sel);
+        }
         addHit(bx + 6, ry - 2, bw - 12, 20, H_OPT, i);
         if (i == 6 || i == 7) addHit(bx + bw - 50, ry - 2, 40, 20, H_OPT, i + 100);
     }
@@ -1581,6 +1589,30 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
                 case 3: session_.ccBank ^= 1; engine_.setCcBank(session_.ccBank); break;
                 case 4: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
                 case 5: flw_ = !flw_; break;
+                case 6: {
+                    activeFileChooser_ = std::make_shared<juce::FileChooser>("Select Recordings Directory", juce::File(), "*");
+                    juce::Component::SafePointer<ExpanderEditor> safe(this);
+                    activeFileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe](const juce::FileChooser& fc) {
+                        if (safe == nullptr) return;
+                        auto res = fc.getResult();
+                        if (res != juce::File()) safe->session_.recordingsDir = res.getFullPathName().toStdString();
+                        safe->repaint();
+                    });
+                    break;
+                }
+                case 7: {
+                    activeFileChooser_ = std::make_shared<juce::FileChooser>("Select Wavetables Directory", juce::File(), "*");
+                    juce::Component::SafePointer<ExpanderEditor> safe(this);
+                    activeFileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe](const juce::FileChooser& fc) {
+                        if (safe == nullptr) return;
+                        auto res = fc.getResult();
+                        if (res != juce::File()) safe->session_.wavetablesDir = res.getFullPathName().toStdString();
+                        safe->repaint();
+                    });
+                    break;
+                }
+                case 8: optModal_ = false; palModal_ = true; break;
+                case 9: optModal_ = false; break;
             }
             repaint();
             return true;
@@ -2327,9 +2359,9 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
             if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
             if (h.action == H_POPUPITEM) { applyChoicePopup(h.arg); return; }
             if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
-                const int sx = 20 + 60, sw = 260;
-                int v = (h.x - sx) * 255 / sw;
-                v = std::clamp(v, 0, 255);
+                const int sx = 20 + 60, sw = 160;
+                float t = std::clamp(float(h.x - sx) / float(std::max(1, sw - 1)), 0.0f, 1.0f);
+                int v = int(std::lround(t * 255.0f));
                 if (h.arg < 3) {
                     // BG
                     juce::Colour c = juce::Colour::fromString(juce::String(session_.customBg));
