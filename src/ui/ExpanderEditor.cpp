@@ -2366,6 +2366,9 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                     if (x < bx || x >= bx+bw || y < by || y >= by+bh) { if (palModal_) palModal_=false; if (optModal_) optModal_=false; repaint(); }
                     return;
                 }
+                if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
+                fprintf(stderr, "hit action=%d arg=%d rect=%d,%d,%d,%d\n", h.action, h.arg, h.x,h.y,h.w,h.h);
+                if (h.action == H_POPUPITEM) { applyChoicePopup(h.arg); return; }
                 if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
                     draggingPalSlider_ = h.arg;
                     const int sx = 20 + 60, sw = 160;
