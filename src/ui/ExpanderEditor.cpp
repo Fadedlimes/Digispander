@@ -510,6 +510,7 @@ void ExpanderEditor::drawOptModal() {
     shadow(bx, by, bw, bh);
     chamfer(bx, by, bw, bh);
     clearBox(bx + 1, by + 1, bw - 2, bh - 2);
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0); // swallow
     T(bx + 9, by + 8, "OPTIONS", true);
     T(bx + 9, by + 18, "SPC/ENT:TOGGLE  ESC:CLOSE", true);
     static const char* rows[9] = {"LFO CC LOCK", "CC PICKUP", "CC FOCUS", "CC BANK", "USB AUDIO", "AUTO FOLLOW", "REC DIR", "WT DIR", "GUI COLORS"};
@@ -2352,6 +2353,29 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ExpanderEditor::handleMouseDown(int x, int y) {
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    if (modalOpen) {
+        dragParam_ = -1;
+        for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
+            const Hit& h = *it;
+            if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+                if (h.action == H_MODAL_BG) {
+                    if (palModal_ && editingHexTarget_ != 0) { editingHexTarget_ = 0; repaint(); return; }
+                    // clicking outside modal box closes
+                    const int bx=20,by=42,bw=440,bh=276;
+                    if (x < bx || x >= bx+bw || y < by || y >= by+bh) { if (palModal_) palModal_=false; if (optModal_) optModal_=false; repaint(); }
+                    return;
+                }
+                handleHit(h.action, h.arg);
+                if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
+                    draggingPalSlider_ = h.arg;
+                }
+                repaint();
+                return;
+            }
+        }
+        return;
+    }
     // Reverse order: later-drawn hits (e.g. modal overlay) sit on top.
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
@@ -2434,8 +2458,31 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
 }
 
 void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
-    if (dragParam_ < 0) return;
     const int x = vx(e.x);
+    const int y = vy(e.y);
+    if (palModal_ && draggingPalSlider_ >= 0) {
+        const int sx = 20 + 60, sw = 160;
+        float t = std::clamp(float(x - sx) / float(std::max(1, sw - 1)), 0.0f, 1.0f);
+        int v = int(std::lround(t * 255.0f));
+        int idx = draggingPalSlider_;
+        if (idx < 3) {
+            juce::Colour c = juce::Colour::fromString(juce::String(session_.customBg));
+            int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+            rgb[idx] = v;
+            session_.customBg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+        } else {
+            juce::Colour c = juce::Colour::fromString(juce::String(session_.customFg));
+            int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
+            rgb[idx-3] = v;
+            session_.customFg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
+        }
+        session_.palette = 16;
+        repaint();
+        return;
+    }
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    if (modalOpen) return;
+    if (dragParam_ < 0) return;
     const float v = std::clamp(static_cast<float>(x - (4 + (dragParam_ % 4) * 79)) / 72.0f, 0.0f, 1.0f);
     if (dragKind_ == 1 && (tab_ == 1 || tab_ == 2)) {
         if (tab_ == 1) {
@@ -2466,7 +2513,7 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     repaint();
 }
 
-void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; }
+void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; draggingPalSlider_ = -1; }
 
 void ExpanderEditor::mouseMove(const juce::MouseEvent& e) {
     if (!choicePopup_.open) return;
