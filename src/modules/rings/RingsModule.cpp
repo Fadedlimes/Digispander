@@ -77,6 +77,7 @@ void RingsModule::setParam(int index, double norm) {
 void RingsModule::reset() {
     part_.Init(reverbBuffer_.data());
     perf_ = rings::PerformanceState{};
+    perf_.note = 0.0f;
     perf_.internal_exciter = true; perf_.internal_strum = true;
     env_ = 0.0f; envStage_ = 2;
 }
@@ -92,7 +93,7 @@ void RingsModule::process(const MidiEvent* events, int n, const float* inL, cons
     for (int i=0;i<n;++i) {
         if (events[i].type == MidiEvent::NoteOn && events[i].b > 0) {
             perf_.tonic = std::clamp((float)(events[i].a + (int)normToValue(specs_[7],norm_[7])), 0.0f, 127.0f);
-            perf_.note = perf_.tonic;
+            perf_.note = 0.0f;
             strumPending_ = true;
             envStage_ = 0; env_ = 0.0f;
         } else if (events[i].type == MidiEvent::NoteOff) {
@@ -108,7 +109,7 @@ void RingsModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts, i
     for (int i=0;i<n;++i) {
         if (evts[i].type == MidiEvent::NoteOn && evts[i].b > 0) {
             perf_.tonic = std::clamp((float)(evts[i].a + (int)normToValue(specs_[7],norm_[7])), 0.0f, 127.0f);
-            perf_.note = perf_.tonic;
+            perf_.note = 0.0f;
             strumPending_ = true;
             envStage_ = 0; env_ = 0.0f;
         } else if (evts[i].type == MidiEvent::NoteOff) {
