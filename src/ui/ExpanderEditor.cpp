@@ -1999,36 +1999,6 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
         }
-        // strata Page A: 3D waterfall viewport on right
-        if (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata") {
-            const int vx0 = 242, vy0 = 40, vw = 232, vh = 256;
-            rect(vx0, vy0, vw, vh);
-            // 1-bit horizon-occlusion waterfall
-            std::array<int, 228> horizon;
-            horizon.fill(vy0 + vh - 2);
-            for (int slice = 0; slice < 18; ++slice) {
-                const float baseY = (float)(vy0 + vh - 4) - slice * ((vh-8.0f)/17.0f);
-                int prevY = -1;
-                for (int col = 0; col < 228; ++col) {
-                    int x = vx0 + 2 + col;
-                    float wave = sinf((col + slice*7) * 0.12f) * (8 + slice);
-                    int y = (int)(baseY - wave);
-                    y = std::clamp(y, vy0+2, vy0+vh-3);
-                    int& hz = horizon[col];
-                    if (y < hz) {
-                        if (prevY >= 0) {
-                            int a = std::min(prevY, y), b = std::max(prevY, y);
-                            for (int yy = a; yy <= b; ++yy) if (yy < hz && x>=0 && yy>=0 && x<kVW && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
-                        }
-                        if (x>=0 && y>=0 && x<kVW && y<kVH) fb_[(size_t)y*kVW+x] = true;
-                        hz = y;
-                    }
-                    prevY = y;
-                }
-            }
-            text(vx0+4, vy0+4, "STRATA");
-            addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
-        }
         // 3D waterfall viewport for strata
         if (strataPageA) {
             const int vx0=242, vy0=40, vw=232, vh=256;
@@ -2087,7 +2057,6 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     }
                 }
             }
-            text(vx0+4, vy0+4, "STRATA");
             text(vx0+4, vy0+4, "STRATA");
             addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
         }
