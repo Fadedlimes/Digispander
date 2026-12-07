@@ -57,6 +57,16 @@ add_library(expander_core STATIC
     src/modules/mnm/MnmMachines.cpp
     src/modules/mnm/MnmVoiceRunner.cpp
     src/modules/monobox/MonoBoxModule.cpp
+    src/modules/rings/RingsModule.cpp
+    third_party/mutable_rings/rings/dsp/part.cc
+    third_party/mutable_rings/rings/dsp/resonator.cc
+    third_party/mutable_rings/rings/dsp/string.cc
+    third_party/mutable_rings/rings/dsp/string_synth_part.cc
+    third_party/mutable_rings/rings/dsp/fm_voice.cc
+    third_party/mutable_rings/rings/resources.cc
+    third_party/mutable_rings/stmlib/dsp/atan.cc
+    third_party/mutable_rings/stmlib/dsp/units.cc
+    third_party/mutable_rings/stmlib/utils/random.cc
     src/modules/alloy/AlloyModule.cpp
     src/modules/md/MdMachines.cpp
     src/modules/md/MdVoiceRunner.cpp
@@ -72,10 +82,13 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/md
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/mnm
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/monobox
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/rings
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/voices
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mutable_rings
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mutable_rings/stmlib
     ${EXPANDER_SIMPLE303_DIR}
 )
 target_include_directories(expander_core PRIVATE

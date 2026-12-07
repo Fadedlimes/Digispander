@@ -11,6 +11,7 @@
 #include "thump/ThumpModule.h"
 #include "alloy/AlloyModule.h"
 #include "monobox/MonoBoxModule.h"
+#include "rings/RingsModule.h"
 #include "superwave/SuperWaveModule.h"
 
 namespace expander {
@@ -24,6 +25,7 @@ void registerBuiltinModules() {
     registerModule("thump", [] { return std::unique_ptr<Module>(new ThumpModule()); });
     registerModule("alloy", [] { return std::unique_ptr<Module>(new AlloyModule()); });
     registerModule("monobox", [] { return std::unique_ptr<Module>(new MonoBoxModule()); });
+    registerModule("rings", [] { return std::unique_ptr<Module>(new RingsModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
 }
 

@@ -700,7 +700,74 @@ int main() {
     }
     // (d) dropdown lists 9 modules (already dynamic via moduleIds size)
     {
-        CHECK(moduleIds().size() == 9);
+        CHECK(moduleIds().size() == 10);
+    }
+
+    // ---- rings (RingsModule) ----
+    {
+        registerBuiltinModules();
+        // (a) invariants
+        {
+            auto modu = createModule("rings");
+            Module* mod = modu.get();
+            CHECK(mod->numParams() == 16);
+            const ParamSpec* ps = mod->params();
+            CHECK(std::string(ps[8].name)=="ATK");
+            CHECK(std::string(ps[9].name)=="DEC");
+            CHECK(std::string(ps[10].name)=="SUS");
+            CHECK(std::string(ps[11].name)=="REL");
+            CHECK(ps[13].min==0.5 && ps[13].max==8.5);
+            CHECK(std::string(ps[15].name)=="VOL");
+            CHECK(ps[0].numChoices==6);
+            CHECK(ps[1].numChoices==3);
+            CHECK(ps[6].numChoices==18);
+        }
+        // (b) all 6 models x poly render finite at 48k/44.1k arbitrary blocks
+        for (double sr : {48000.0, 44100.0}) {
+            for (int model=0; model<6; ++model) {
+                for (int poly=0; poly<3; ++poly) {
+                    auto modu = createModule("rings");
+                    Module* mod = modu.get();
+                    mod->prepare(sr, 512);
+                    mod->setParam(0, (double)model/5.0);
+                    mod->setParam(1, (double)poly/2.0);
+                    // trigger
+                    MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=60; on.b=100; on.value=1;
+                    std::vector<float> L(64,0), R(64,0), inL(64,0), inR(64,0);
+                    for (int bs : {13,24,64}) {
+                        mod->process(&on, 1, inL.data(), inR.data(), L.data(), R.data(), bs);
+                        bool any=false, finite=true;
+                        for (int i=0;i<bs;++i){ if (std::fabs(L[i])>1e-8f) any=true; if (!std::isfinite(L[i])) finite=false; }
+                        CHECK(finite);
+                    }
+                }
+            }
+        }
+        // (c) external excitation produces output
+        {
+            auto modu = createModule("rings");
+            Module* mod = modu.get();
+            mod->prepare(48000.0, 64);
+            mod->setParam(6, 17.0/17.0); // EXT
+            std::vector<float> L(64,0),R(64,0),inL(64,0),inR(64,0);
+            for (int i=0;i<64;++i) inL[i]=inR[i]=0.5f;
+            Module::ProcessContext ctx; ctx.extL=inL.data(); ctx.extR=inR.data(); ctx.tracks=nullptr;
+            mod->processCtx(ctx, nullptr, 0, L.data(), R.data(), 64);
+            bool any=false;
+            for (int i=0;i<64;++i) if (std::fabs(L[i])>1e-8f) any=true;
+            CHECK(any);
+        }
+        // (d) multi-instance safety
+        {
+            auto a = createModule("rings"); auto b = createModule("rings");
+            a->prepare(48000.0,64); b->prepare(48000.0,64);
+            MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=60; on.b=100; on.value=1;
+            std::vector<float> La(64,0),Ra(64,0),Lb(64,0),Rb(64,0),in(64,0);
+            a->process(&on,1,in.data(),in.data(),La.data(),Ra.data(),64);
+            b->process(&on,1,in.data(),in.data(),Lb.data(),Rb.data(),64);
+            // outputs should not be identical? at least finite
+            for (int i=0;i<64;++i){ CHECK(std::isfinite(La[i])); CHECK(std::isfinite(Lb[i])); }
+        }
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }
