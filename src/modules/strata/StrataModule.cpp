@@ -38,6 +38,18 @@ void StrataModule::setParam(int index, double norm) {
 
 void StrataModule::reset() {}
 
+int StrataModule::dynamicChoiceCount(int slot) const {
+    if (slot != 0) return 0;
+    auto lib = library_.next ? library_.next : std::make_shared<const strata::WavetableLibrary>(library_);
+    return 8 + (int)lib->banks.size() - 8; // built-in 8 + user
+}
+const char* StrataModule::dynamicChoiceLabel(int slot, int idx) const {
+    if (slot != 0) return nullptr;
+    static char buf[32];
+    if (idx < 8) { const char* names[8]={"ANALOG","HARMONIC","FORMANT","FM SWEEP","BELL","PPG BIT","SYNC","CHORD"}; return names[idx]; }
+    return "USER";
+}
+
 void StrataModule::process(const MidiEvent* events, int n, const float*, const float*,
                           float* L, float* R, int frames) {
     for (int i=0;i<n;++i) {

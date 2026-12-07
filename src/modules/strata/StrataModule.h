@@ -21,6 +21,8 @@ public:
     void setParam(int index, double norm) override;
     void reset() override;
     bool supportsArp() const override { return true; }
+    int dynamicChoiceCount(int slot) const override;
+    const char* dynamicChoiceLabel(int slot, int idx) const override;
 
     void process(const MidiEvent* events, int n, const float* inL, const float* inR,
                  float* L, float* R, int frames) override;
