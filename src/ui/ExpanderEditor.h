@@ -128,6 +128,7 @@ private:
     void drawPresetBrowser();
     void drawVizModal();
     void drawOptModal();
+    void drawPalModal();
     void openPresetBrowser();
     void closePresetBrowser();
     void drawIoModal();

@@ -205,7 +205,19 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
-        case H_PAL: palModal_ = !palModal_; repaint(); break;
+        case H_PAL:
+            if (arg == -1) { palModal_ = false; }
+            else if (arg == -4) { // swap
+                std::swap(session_.customBg, session_.customFg);
+            } else if (arg == -2) { // preset prev
+                session_.palette = (session_.palette + 15) % 17;
+            } else if (arg == -3) { // preset next
+                session_.palette = (session_.palette + 1) % 17;
+            } else {
+                palModal_ = !palModal_;
+            }
+            repaint();
+            break;
         case H_DEVICE: {
             int m = static_cast<int>(session_.profile.mode);
             m = (m + 1) % 5;
@@ -400,6 +412,40 @@ void ExpanderEditor::deletePresetAt(int index) {
     PresetStore::remove(m->id(), presetList_[static_cast<size_t>(index)]);
     refreshPresetList();
     repaint();
+}
+
+void ExpanderEditor::drawPalModal() {
+    const int bx = 20, by = 50, bw = 440, bh = 260;
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    clearBox(bx + 1, by + 1, bw - 2, bh - 2);
+    // title
+    auto T = [&](int x, int y, const juce::String& str, bool on) {
+        int cx = x;
+        for (int i = 0; i < str.length(); ++i) {
+            const unsigned char* g = findGlyph(str[i]);
+            for (int r = 0; r < 8; ++r) for (int cb = 0; cb < 6; ++cb)
+                if (g[r] & (1 << (5 - cb))) { if (cx+cb>=0 && y+r>=0 && cx+cb<kVW && y+r<kVH) fb_[(size_t)(y+r)*kVW + (cx+cb)] = on; }
+            cx += 6;
+        }
+    };
+    T(bx + 9, by + 8, "PALETTE", true);
+    T(bx + 9, by + 18, "ESC:CLOSE  SWAP:BG<->FG", true);
+    // preset selector
+    T(bx + 10, by + 36, "<", true);
+    juce::String name = (session_.palette >= 16) ? "16:CUSTOM" : juce::String(session_.palette);
+    T(bx + 24, by + 36, name, true);
+    T(bx + 120, by + 36, ">", true);
+    // BG/FG hex
+    T(bx + 10, by + 56, "BG " + juce::String(session_.customBg.c_str()), true);
+    T(bx + 10, by + 66, "FG " + juce::String(session_.customFg.c_str()), true);
+    // swap/close
+    T(bx + 10, by + bh - 20, "[SWAP]", true);
+    T(bx + 80, by + bh - 20, "[CLOSE]", true);
+    addHit(bx + 6, by + 32, 20, 20, H_PAL, -2); // <
+    addHit(bx + 110, by + 32, 20, 20, H_PAL, -3); // >
+    addHit(bx + 6, by + bh - 24, 60, 20, H_PAL, -4); // swap
+    addHit(bx + 76, by + bh - 24, 60, 20, H_PAL, -1); // close
 }
 
 void ExpanderEditor::drawOptModal() {
@@ -2131,6 +2177,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     if (mapModal_) drawMapModal();
     if (vizModal_) drawVizModal();
     if (optModal_) drawOptModal();
+    if (palModal_) drawPalModal();
     if (choicePopup_.open) drawChoicePopup();
 
     present(g);
