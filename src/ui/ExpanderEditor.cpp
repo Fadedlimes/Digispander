@@ -2033,17 +2033,30 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         if (strataPageA) {
             const int vx0=242, vy0=40, vw=232, vh=256;
             rect(vx0, vy0, vw, vh);
+            // read params
+            float bankF = engine_.paramMirror(selectedChannel_, 0); if (bankF<0) bankF=0;
+            float pos = engine_.paramMirror(selectedChannel_, 1); if (pos<0) pos=0.25f;
+            float warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
+            float fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
+            int bankIdx = (int)std::lround(bankF * 7.0f);
             std::array<int, 232> horizon;
             horizon.fill(vy0+vh-2);
+            int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
             for (int s=0; s<18; ++s) {
                 float t = (float)s / 17.0f;
-                int x0 = 250 + (int)(t*42);
-                int baseY = 268 - (int)(t*184);
+                int x0 = 250 + (int)(t*40);
+                int baseY = 270 - (int)(t*180);
                 float amp = 22.0f * (1.0f - 0.15f*t);
                 int prevY = -1;
                 for (int dx=0; dx<174; ++dx) {
-                    float phase = (float)dx / 174.0f * 6.2831853f * 1.25f;
-                    int y = (int)(baseY - sinf(phase) * amp);
+                    float phase = (float)dx / 174.0f * 1.25f * 6.2831853f;
+                    if (warp != 0) {
+                        if (warp > 0) phase = std::pow(phase/6.2831853f, 1.0f + warp*2.0f) * 6.2831853f;
+                        else phase = (1.0f - std::pow(1.0f - phase/6.2831853f, 1.0f - warp*2.0f)) * 6.2831853f;
+                    }
+                    float raw = sinf(phase + bankIdx*0.7f);
+                    if (fold > 0) raw = sinf(raw * (1.0f + fold*3.5f));
+                    int y = (int)(baseY - raw * amp);
                     y = std::clamp(y, vy0+2, vy0+vh-3);
                     int x = x0 + dx;
                     if (x < vx0+2 || x >= vx0+vw-2) continue;
@@ -2058,7 +2071,18 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     }
                     prevY = y;
                 }
+                if (s == activeSlice) {
+                    // highlight ridge
+                    for (int dx=0; dx<174; ++dx) {
+                        int x = x0 + dx;
+                        if (x>=0 && x<kVW) {
+                            int yy = std::clamp(baseY, vy0+2, vy0+vh-3);
+                            if (yy>=0 && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
+                        }
+                    }
+                }
             }
+            text(vx0+4, vy0+4, "STRATA");
             text(vx0+4, vy0+4, "STRATA");
             addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
         }
