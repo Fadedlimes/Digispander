@@ -11,6 +11,7 @@
 #include "PopupLayout.h"
 #include "assets/DinobyteFont.h"
 #include "PdCurveShape.h"
+#include <array>
 #include "viz/VizRegistry.h"
 #include "PresetStore.h"
 #include "SessionRecorder.h"
@@ -1915,10 +1916,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     } else if (tab_ == 1) {
         const int mSlot = (mod != nullptr) ? mod->machineChoiceParamIndex() : -1;
         const int mChoice = currentMachineChoice();
+        const bool strataPageA = (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata");
         for (int i = 0; i < 8; ++i) {
-            const int col = i % 4, row = i / 4;
-            const int x = 6 + col * 118;
-            const int y = bodyY + row * 126;
+            const int col = strataPageA ? (i % 2) : (i % 4);
+            const int row = strataPageA ? (i / 2) : (i / 4);
+            const int x = strataPageA ? (6 + col * 116) : (6 + col * 118);
+            const int y = strataPageA ? (bodyY + row * 66) : (bodyY + row * 126);
             const int idx = page_ * 8 + i;
             const ParamSpec* ps = (mod != nullptr && idx < mod->numParams()) ? &mod->params()[idx] : nullptr;
             const bool md = (mSlot >= 0);
@@ -1957,10 +1960,29 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         if (page_ == 0 && mod != nullptr && std::string(mod->id()) == "strata") {
             const int vx0 = 242, vy0 = 40, vw = 232, vh = 256;
             rect(vx0, vy0, vw, vh);
-            // fill some foreground pixels
-            for (int y = vy0+2; y < vy0+vh-2; ++y)
-                for (int x = vx0+2; x < vx0+vw-2; ++x)
-                    if ((x+y)%3==0) { if (x>=0&&y>=0&&x<kVW&&y<kVH) fb_[(size_t)y*kVW+x]=true; }
+            // 1-bit horizon-occlusion waterfall
+            std::array<int, 228> horizon;
+            horizon.fill(vy0 + vh - 2);
+            for (int slice = 0; slice < 18; ++slice) {
+                const float baseY = (float)(vy0 + vh - 4) - slice * ((vh-8.0f)/17.0f);
+                int prevY = -1;
+                for (int col = 0; col < 228; ++col) {
+                    int x = vx0 + 2 + col;
+                    float wave = sinf((col + slice*7) * 0.12f) * (8 + slice);
+                    int y = (int)(baseY - wave);
+                    y = std::clamp(y, vy0+2, vy0+vh-3);
+                    int& hz = horizon[col];
+                    if (y < hz) {
+                        if (prevY >= 0) {
+                            int a = std::min(prevY, y), b = std::max(prevY, y);
+                            for (int yy = a; yy <= b; ++yy) if (yy < hz && x>=0 && yy>=0 && x<kVW && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
+                        }
+                        if (x>=0 && y>=0 && x<kVW && y<kVH) fb_[(size_t)y*kVW+x] = true;
+                        hz = y;
+                    }
+                    prevY = y;
+                }
+            }
             text(vx0+4, vy0+4, "STRATA");
             addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
         }
