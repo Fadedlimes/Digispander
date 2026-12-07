@@ -1475,6 +1475,8 @@ void ExpanderEditor::timerCallback() {
         if (nAudio > 0) viz_.pushAudio(audio, nAudio, engine_.sampleRate());
         viz_.step(1.0f / 30.0f);
     }
+    const Module* modt = engine_.module(selectedChannel_);
+    if (tab_ == 1 && page_ == 0 && modt != nullptr && std::string(modt->id()) == "strata") repaint();
     // Keep the page valid if the shown module does not support the arpeggiator.
     const int nPips = pageCount();
     if (page_ >= nPips) page_ = nPips - 1;
@@ -2023,55 +2025,62 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             float warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
             float fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
             int bankIdx = (int)std::lround(bankF * 7.0f);
+            float audioPump = 0.0f;
             std::array<int, 232> horizon;
             horizon.fill(vy0+vh-2);
             int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
+            int waveW = 194 + (int)(audioPump * 6.0f);
             for (int s=0; s<18; ++s) {
                 float t = (float)s / 17.0f;
-                int x0 = 250 + (int)(t*40);
-                int baseY = 270 - (int)(t*180);
-                float amp = 22.0f * (1.0f - 0.15f*t);
+                int x0 = 250 + (int)(t*24);
+                int baseY = 274 - (int)(t*200);
+                float amp = (16.0f + audioPump * 7.0f) * (1.0f - 0.2f*t);
                 int prevY = -1;
-                for (int dx=0; dx<174; ++dx) {
-                    float phase = (float)dx / 174.0f * 1.25f;
+                bool firstPt = true;
+                for (int dx=0; dx<waveW; ++dx) {
+                    float phase = (float)dx / (float)std::max(1, waveW-1);
                     if (warp != 0) {
                         if (warp > 0) phase = std::pow(phase, 1.0f + warp*2.0f);
                         else phase = 1.0f - std::pow(1.0f - phase, 1.0f - warp*2.0f);
                     }
-                    phase = phase - std::floor(phase);
+                    phase = std::clamp(phase, 0.0f, 1.0f);
                     float sPos = phase * 255.0f;
-                    int i0 = (int)sPos; int i1 = (i0 + 1) & 255; float frac = sPos - (float)i0;
-                    // simple per-bank waveform
-                    float raw = sinf((i0 + frac) / 255.0f * 6.2831853f * (1.0f + bankIdx * 0.5f));
-                    if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold * 3.5f));
-                    (void)i0; (void)i1; (void)frac;
+                    int i0 = (int)sPos; int i1 = (i0+1)&255; float frac = sPos - (float)i0;
+                    float raw = sinf((i0+frac)/255.0f * 6.2831853f * (1.0f + bankIdx*0.5f));
+                    if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold*3.5f));
                     int y = (int)(baseY - raw * amp);
                     y = std::clamp(y, vy0+2, vy0+vh-3);
                     int x = x0 + dx;
-                    if (x < vx0+2 || x >= vx0+vw-2) continue;
+                    if (x < vx0+2 || x >= vx0+vw-2) { prevY = y; firstPt = false; continue; }
                     int& hz = horizon[x - (vx0+2)];
                     if (y < hz) {
-                        if (prevY >= 0) {
+                        if (!firstPt && prevY >= 0) {
                             int a=std::min(prevY,y), b=std::max(prevY,y);
                             for (int yy=a; yy<=b; ++yy) if (yy<hz && x>=0 && yy>=0 && x<kVW && yy<kVH) fb_[(size_t)yy*kVW+x]=true;
                         }
                         if (x>=0 && y>=0 && x<kVW && y<kVH) fb_[(size_t)y*kVW+x]=true;
                         hz = y;
                     }
-                    prevY = y;
+                    prevY = y; firstPt = false;
                 }
                 if (s == activeSlice) {
-                    // highlight: double-thick ridge
-                    for (int dx=0; dx<174; ++dx) {
+                    // double-thick ridge (draw py-1 already done above for active slice? re-draw thicker)
+                    for (int dx=0; dx<waveW; ++dx) {
                         int x = x0 + dx;
                         if (x>=0 && x<kVW) {
                             int yy = std::clamp(baseY, vy0+2, vy0+vh-3);
                             if (yy>=0 && yy<kVH) fb_[(size_t)yy*kVW+x] = true;
                             if (yy-1>=0 && yy-1<kVH) fb_[(size_t)(yy-1)*kVW+x] = true;
+                            // 25% dither below
+                            for (int d=1; d<=4; ++d) {
+                                int yy2 = yy + d;
+                                if (yy2>=0 && yy2<kVH && x>=0 && x<kVW && ((x+yy2)%2==0) && ((x^yy2)%4==0))
+                                    fb_[(size_t)yy2*kVW+x] = true;
+                            }
                         }
                     }
                     // left arrow
-                    int ax = x0 - 6, ay = baseY;
+                    int ax = x0 - 8, ay = baseY;
                     if (ax>=0 && ay>=0 && ax<kVW && ay<kVH) fb_[(size_t)ay*kVW+ax] = true;
                     if (ax+1>=0 && ay-1>=0 && ax+1<kVW && ay-1<kVH) fb_[(size_t)(ay-1)*kVW+(ax+1)] = true;
                     if (ax+1>=0 && ay+1>=0 && ax+1<kVW && ay+1<kVH) fb_[(size_t)(ay+1)*kVW+(ax+1)] = true;
