@@ -1949,9 +1949,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     } else {
                         int center = cx + 55;
                         vline(center, cy+12, 28);
-                        int ext = (int)(v * 53);
-                        if (ext >= 0) for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center; xx < center+ext; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
-                        else for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center+ext; xx < center; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
+                        int barW = int(std::lround((v - 0.5f) * 2.0f * float(110/2 - 3)));
+                        if (barW > 0) for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center; xx < center+barW; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
+                        if (barW < 0) for (int yy = cy+12; yy < cy+40; ++yy) for (int xx = center+barW; xx < center; ++xx) if (xx>=0&&yy>=0&&xx<kVW&&yy<kVH) fb_[(size_t)yy*kVW+xx]=true;
                     }
                 }
                 text(cx, cy + 45, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
@@ -2049,13 +2049,18 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 float amp = 22.0f * (1.0f - 0.15f*t);
                 int prevY = -1;
                 for (int dx=0; dx<174; ++dx) {
-                    float phase = (float)dx / 174.0f * 1.25f * 6.2831853f;
+                    float phase = (float)dx / 174.0f * 1.25f;
                     if (warp != 0) {
-                        if (warp > 0) phase = std::pow(phase/6.2831853f, 1.0f + warp*2.0f) * 6.2831853f;
-                        else phase = (1.0f - std::pow(1.0f - phase/6.2831853f, 1.0f - warp*2.0f)) * 6.2831853f;
+                        if (warp > 0) phase = std::pow(phase, 1.0f + warp*2.0f);
+                        else phase = 1.0f - std::pow(1.0f - phase, 1.0f - warp*2.0f);
                     }
-                    float raw = sinf(phase + bankIdx*0.7f);
-                    if (fold > 0) raw = sinf(raw * (1.0f + fold*3.5f));
+                    phase = phase - std::floor(phase);
+                    float sPos = phase * 255.0f;
+                    int i0 = (int)sPos; int i1 = (i0 + 1) & 255; float frac = sPos - (float)i0;
+                    // simple per-bank waveform
+                    float raw = sinf((i0 + frac) / 255.0f * 6.2831853f * (1.0f + bankIdx * 0.5f));
+                    if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold * 3.5f));
+                    (void)i0; (void)i1; (void)frac;
                     int y = (int)(baseY - raw * amp);
                     y = std::clamp(y, vy0+2, vy0+vh-3);
                     int x = x0 + dx;
