@@ -58,6 +58,44 @@ add_library(expander_core STATIC
     src/modules/mnm/MnmVoiceRunner.cpp
     src/modules/monobox/MonoBoxModule.cpp
     src/modules/rings/RingsModule.cpp
+    src/modules/plaits/PlaitsModule.cpp
+    third_party/mutable_plaits/plaits/resources.cc
+    third_party/mutable_plaits/plaits/dsp/voice.cc
+    third_party/mutable_plaits/plaits/dsp/chords/chord_bank.cc
+    third_party/mutable_plaits/plaits/dsp/engine/additive_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/bass_drum_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/chord_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/fm_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/grain_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/hi_hat_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/modal_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/noise_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/particle_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/snare_drum_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/speech_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/string_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/swarm_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/virtual_analog_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/waveshaping_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine/wavetable_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/chiptune_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/phase_distortion_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/six_op_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/string_machine_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/virtual_analog_vcf_engine.cc
+    third_party/mutable_plaits/plaits/dsp/engine2/wave_terrain_engine.cc
+    third_party/mutable_plaits/plaits/dsp/fm/algorithms.cc
+    third_party/mutable_plaits/plaits/dsp/fm/dx_units.cc
+    third_party/mutable_plaits/plaits/dsp/physical_modelling/modal_voice.cc
+    third_party/mutable_plaits/plaits/dsp/physical_modelling/resonator.cc
+    third_party/mutable_plaits/plaits/dsp/physical_modelling/string.cc
+    third_party/mutable_plaits/plaits/dsp/physical_modelling/string_voice.cc
+    third_party/mutable_plaits/plaits/dsp/speech/lpc_speech_synth.cc
+    third_party/mutable_plaits/plaits/dsp/speech/lpc_speech_synth_controller.cc
+    third_party/mutable_plaits/plaits/dsp/speech/lpc_speech_synth_phonemes.cc
+    third_party/mutable_plaits/plaits/dsp/speech/lpc_speech_synth_words.cc
+    third_party/mutable_plaits/plaits/dsp/speech/naive_speech_synth.cc
+    third_party/mutable_plaits/plaits/dsp/speech/sam_speech_synth.cc
     third_party/mutable_rings/rings/dsp/part.cc
     third_party/mutable_rings/rings/dsp/resonator.cc
     third_party/mutable_rings/rings/dsp/string.cc
@@ -83,11 +121,13 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/mnm
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/monobox
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/rings
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/plaits
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/voices
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mutable_rings
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mutable_plaits
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mutable_rings/stmlib
     ${EXPANDER_SIMPLE303_DIR}
 )
