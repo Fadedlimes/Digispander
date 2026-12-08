@@ -9,6 +9,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # pick them up too.
 add_compile_definitions(JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
+if (MSVC)
+    add_compile_options(/FI"${CMAKE_CURRENT_SOURCE_DIR}/src/core/MsvcCompat.h")
+endif()
+
+
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version")
 endif()
