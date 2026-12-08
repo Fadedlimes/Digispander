@@ -30,6 +30,7 @@ public:
     }
     bool supportsArp() const { return module() != nullptr && module()->supportsArp(); }
     bool arpEnabled() const { return arp_.enabled(); }
+    bool arpCycleTriggered() const { return arp_.cycleStartTriggered(); }
     void setGain(double g) { gain_ = g; }
     void setPan(double p) { pan_ = p; }
     double gain() const { return gain_; }

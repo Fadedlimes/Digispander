@@ -663,7 +663,7 @@ TEST(master_page_b_sidechain_slots) {
         CHECK_NEAR(e.masterMirror(slot), 100.0 / 127.0, 1e-6);
     }
     // Slot 8 = SCS: value 100/127*64 ~= 50 -> a valid T*/C* source (0..64).
-    CHECK(e.masterScSource() >= 0 && e.masterScSource() <= 64);
+    CHECK(e.masterScSource() >= 0 && e.masterScSource() <= 32);
 }
 
 TEST(granular_stereo_balanced) {
@@ -1233,7 +1233,7 @@ TEST(scs_t1_bypass_ducks_other_track) {
         e.prepare(48000.0, frames);
         e.setCcPickup(false);
         e.setProfile(DeviceProfile::forMode(DeviceMode::DT1));  // mono tracks
-        e.setMasterFxParam(8, scs / 64.0);  // SCS
+        e.setMasterFxParam(8, scs / 32.0);  // SCS
         e.setMasterFxParam(12, 1.0);        // comp mix
         e.setMasterFxParam(13, 0.0);        // THR -40
         e.setMasterFxParam(14, 1.0);        // ratio 20

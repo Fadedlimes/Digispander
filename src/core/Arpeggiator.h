@@ -18,6 +18,7 @@ public:
     void setParam(int index, double norm);  // 0..7
     bool enabled() const { return arpMode_ != OFF; }
     int currentNote() const { return arpNote_; }
+    bool cycleStartTriggered() const { return cycleStartTriggered_; }
 
     // Feed this channel's incoming events; fill `out` (capacity outCap) with the
     // events to hand to the Module. Returns the number of output events.
@@ -59,6 +60,7 @@ private:
     int notes_[kMaxNotes] = {0};   // ascending, for UP/DOWN/UPDN/DNUP
     int order_[kMaxNotes] = {0};   // press order, for ORDER
     int numNotes_ = 0;
+    int orderLen_ = 0;
     int seq_[kMaxNotes * 4] = {0};  // expanded step sequence (up to 4 octaves)
     uint8_t seqVel_[kMaxNotes * 4] = {0};  // per-step base velocity (un-shifted)
     int seqLen_ = 0;
@@ -67,6 +69,7 @@ private:
     int step_ = 0;
     int arpNote_ = -1;
     bool wasEnabled_ = false;
+    bool cycleStartTriggered_ = false;
     bool pendingNoteOff_ = false;
     int pendingOffNote_ = -1;
     int pendingOffNotes_[16] = {0};

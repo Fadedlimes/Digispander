@@ -27,6 +27,8 @@ private:
     bool pingPong_ = true;
     std::vector<float> bufL_, bufR_;
     int write_ = 0;
+    double delaySmooth_ = 0.0;
+    bool delayInit_ = false;
     double dampL_ = 0.0, dampR_ = 0.0;
 };
 

@@ -60,6 +60,10 @@ copyright and license attribution are retained in the source headers.
 - Portability: `__attribute__((noinline))` replaced with `MD_NOINLINE`; lowercase
   `unix` variable renamed to `unix_` to avoid the predefined `unix` macro.
 
-## Mutable Instruments Rings limiter (local fix)
+## AKWF-FREE (curated wavetables)
+- `AKWF_cello`, `AKWF_epiano`, `AKWF_hvoice`, `AKWF_c604` sourced from **AKWF-FREE** by Kristoffer Karl Axel Ekstrand — **CC0-1.0** (public domain). Curated and resampled into `src/modules/strata/StrataBuiltinTables.h`.
+
+## wavedit-online / WaveEdit community archive (curated wavetables)
+- `RESO_PD_.WAV`, `SAW_BEND.WAV`, `JUNOX_HO.WAV`, `SYNLP35.WAV` sourced from **wavedit-online** (smpldsnds / WaveEdit Community Archive) — **CC0-1.0** (public domain). Curated and resampled into `src/modules/strata/StrataBuiltinTables.h`.
 - `third_party/mutable_rings/rings/dsp/limiter.h`: added NaN/Inf guard, peak clamp (6.0), and faster recovery slope (0.0005/0.0002) to prevent long lockup after loud transients.
 - `src/modules/rings/RingsModule.cpp`: reset reverb buffer, Part, and biquad on model change.

@@ -16,6 +16,8 @@
 #include "PresetStore.h"
 #include "SessionRecorder.h"
 #include "granular/GranularModule.h"
+#include "strata/StrataModule.h"
+#include "strata/WavetableBank.h"
 
 namespace expander {
 
@@ -200,6 +202,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
         }
         case H_PAGE: if (tab_ == 3) { lfoPage_ ^= 1; repaint(); } else cyclePage(1); break;
         case H_MASTERPAGE: masterPage_ ^= 1; break;
+        case H_PP: session_.delayPingPong = !session_.delayPingPong; engine_.setDelayPingPong(session_.delayPingPong); break;
         case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
         case H_PRSLOAD: loadPresetAt(arg); break;
         case H_PRSSAVE: presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); break;
@@ -1180,18 +1183,20 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
             else labels.push_back(juce::String("T:") + tn[d - 17]);
         }
         sel = std::clamp(engine_.lfoTargetDest(ch, slot / 8), 0, 24);
-    } else if (tab == 3) {  // MASTER SCS (absSlot 8)
-        if (slot != 8) return false;
+    } else if (tab == 3 && slot == 0) {  // MASTER DLYTIME
+        for (int i = 0; i < 12; ++i) labels.push_back(kDelayDivisions[i].label);
+        float v = engine_.masterMirror(0);
+        if (v < 0.0f) v = 0.5f;
+        sel = choiceIndex(12, v);
+    } else if (tab == 3 && slot == 8) {  // MASTER SCS
         const int maxSide = session_.profile.activeChannels;
         auto scs = [&](int src) -> juce::String {
             if (src <= 0) return "MAIN";
             if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
-            if (src <= 32) { int c = src - 16; if (c > maxSide) c = maxSide; return "CH" + juce::String(c); }
-            if (src <= 48) { int t = src - 32; if (t > maxSide) t = maxSide; return "T" + juce::String(t) + "*"; }
-            int c = src - 48; if (c > maxSide) c = maxSide; return "C" + juce::String(c) + "*";
+            int c = src - 16; if (c > maxSide) c = maxSide; return "CH" + juce::String(c);
         };
-        for (int s = 0; s <= 64; ++s) labels.push_back(scs(s));
-        sel = std::clamp(engine_.masterScSource(), 0, 64);
+        for (int s = 0; s <= 32; ++s) labels.push_back(scs(s));
+        sel = std::clamp(engine_.masterScSource(), 0, 32);
     } else return false;
 
     const int N = static_cast<int>(labels.size());
@@ -1261,8 +1266,13 @@ void ExpanderEditor::applyChoicePopup(int idx) {
             engine_.setChannelLfoParam(ch, slot, static_cast<double>(idx + 0.5) / 25.0);
             session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / 25.0f;
             break;
-        case 3:  // MASTER SCS
-            engine_.setMasterFxParam(slot, static_cast<double>(idx) / 64.0);
+        case 3:  // MASTER
+            if (slot == 0) {
+                engine_.setDelayDivision(kDelayDivisions[idx].beats);
+                session_.delayDivision = kDelayDivisions[idx].beats;
+            } else {
+                engine_.setMasterFxParam(slot, static_cast<double>(idx) / 32.0);
+            }
             break;
         case 4: {  // MODULE
             const std::string chosenId = choicePopup_.labels[static_cast<size_t>(idx)].toStdString();
@@ -1510,7 +1520,7 @@ void ExpanderEditor::timerCallback() {
     if (mseq != lastMasterCcSeq_) {
         lastMasterCcSeq_ = mseq;
         const int slot = engine_.masterCcSlot();
-        if (!modalOpen && tab_ == 4 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
+        if (!modalOpen && tab_ == 5 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
     }
     if (flw_) {
         const int c = engine_.lastActiveChannel();
@@ -2024,17 +2034,24 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             float pos = engine_.modulatedParamMirror(selectedChannel_, 1); if (pos<0) pos = engine_.paramMirror(selectedChannel_, 1); if (pos<0) pos=0.25f;
             float warp = engine_.modulatedParamMirror(selectedChannel_, 2); if (warp<0) warp = engine_.paramMirror(selectedChannel_, 2); if (warp<0) warp=0; warp = warp*2.0f-1.0f;
             float fold = engine_.modulatedParamMirror(selectedChannel_, 3); if (fold<0) fold = engine_.paramMirror(selectedChannel_, 3); if (fold<0) fold=0;
-            int bankIdx = (int)std::lround(bankF * 7.0f);
-            float audioPump = std::clamp(engine_.trackPeak(selectedChannel_), 0.0f, 1.0f);
+            const auto* strataMod = dynamic_cast<const StrataModule*>(mod);
+            auto lib = strataMod ? strataMod->library() : nullptr;
+            int bankCount = lib ? (int)lib->banks.size() : 8;
+            if (bankCount < 1) bankCount = 8;
+            int bankIdx = std::clamp((int)std::lround(bankF * (float)(bankCount - 1)), 0, bankCount - 1);
+            // smooth audio env from channel peak
+            float peak = engine_.channelPeak(selectedChannel_);
+            if (peak > strataAudioEnv_) strataAudioEnv_ = peak; else strataAudioEnv_ *= 0.80f;
+            int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
+            int waveW = 194;
             std::array<int, 232> horizon;
             horizon.fill(vy0+vh-2);
-            int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
-            int waveW = 194 + (int)(audioPump * 6.0f);
             for (int s=0; s<18; ++s) {
                 float t = (float)s / 17.0f;
                 int x0 = 250 + (int)(t*24);
                 int baseY = 274 - (int)(t*200);
-                float amp = (16.0f + audioPump * 7.0f) * (1.0f - 0.2f*t);
+                float amp = (11.0f + strataAudioEnv_ * 14.0f) * (1.0f - 0.2f*t);
+                if (s == activeSlice) amp *= 1.15f;
                 int prevY = -1;
                 bool firstPt = true;
                 for (int dx=0; dx<waveW; ++dx) {
@@ -2045,9 +2062,21 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     }
                     phase = std::clamp(phase, 0.0f, 1.0f);
                     float sPos = phase * 255.0f;
-                    int i0 = (int)sPos; int i1 = (i0+1)&255; float frac = sPos - (float)i0;
-                    float raw = sinf((i0+frac)/255.0f * 6.2831853f * (1.0f + bankIdx*0.5f));
-                    if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold*3.5f));
+                    // real wavetable lookup
+                    float raw = 0.0f;
+                    if (lib && bankIdx >= 0 && bankIdx < (int)lib->banks.size()) {
+                        const auto& bank = lib->banks[bankIdx];
+                        float fPos = t * (float)(strata::WavetableBank::kFrames - 1);
+                        int f0 = (int)fPos; int f1 = std::min(strata::WavetableBank::kFrames-1, f0+1); float fFrac = fPos - (float)f0;
+                        int i0 = (int)sPos; int i1 = (i0+1)&255; float frac = sPos - (float)i0;
+                        float s0a = (1.0f-frac)*bank.data[f0][i0] + frac*bank.data[f0][i1];
+                        float s1a = (1.0f-frac)*bank.data[f1][i0] + frac*bank.data[f1][i1];
+                        raw = (1.0f-fFrac)*s0a + fFrac*s1a;
+                        if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold*3.5f));
+                    } else {
+                        raw = sinf((sPos)/255.0f * 6.2831853f * (1.0f + bankIdx*0.5f));
+                        if (fold > 0.001f) raw = std::sin(raw * (1.0f + fold*3.5f));
+                    }
                     int y = (int)(baseY - raw * amp);
                     y = std::clamp(y, vy0+2, vy0+vh-3);
                     int x = x0 + dx;
@@ -2064,7 +2093,6 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     prevY = y; firstPt = false;
                 }
                 if (s == activeSlice) {
-                    // left arrow only
                     int ax = x0 - 8, ay = baseY;
                     if (ax>=0 && ay>=0 && ax<kVW && ay<kVH) fb_[(size_t)ay*kVW+ax] = true;
                     if (ax+1>=0 && ay-1>=0 && ax+1<kVW && ay-1<kVH) fb_[(size_t)(ay-1)*kVW+(ax+1)] = true;
@@ -2243,9 +2271,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             int src = engine_.masterScSource();
             if (src <= 0) return "MAIN";
             if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
-            if (src <= 32) { int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch); }
-            if (src <= 48) { int t = src - 32; if (t > maxSide) t = maxSide; return "T" + juce::String(t) + "*"; }
-            int c = src - 48; if (c > maxSide) c = maxSide; return "C" + juce::String(c) + "*";
+            int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch);
         };
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
@@ -2268,7 +2294,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 }
             } else {
                 switch (i) {
-                    case 0: v = engine_.masterScSource() / 64.0; break;
+                    case 0: v = engine_.masterScSource() / 32.0; break;
                     case 1: v = std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0); break;
                     case 2: v = std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0); break;
                     case 3: v = session_.masterScHpf / 2000.0; break;
@@ -2281,7 +2307,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             WidgetHint hw = WidgetHint::Level;
             juce::String readout = juce::String(v, 2);
             if (masterPage_ == 0) {
-                if (i == 0) hw = WidgetHint::Envelope;
+                if (i == 0) { hw = WidgetHint::Choice; 
+                    double dd = session_.delayDivision;
+                    int di = 0; double best = 1e9;
+                    for (int k = 0; k < 12; ++k) { double d = std::fabs(kDelayDivisions[k].beats - dd); if (d < best) { best = d; di = k; } }
+                    readout = kDelayDivisions[di].label;
+                }
             } else {
                 switch (i) {
                     case 0: hw = WidgetHint::Choice; readout = scsName(); break;
@@ -2305,6 +2336,13 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             if (p == masterPage_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
             else rect(px0 + 1, py0 + 1, 11, 11);
             addHit(px0, py0, 15, 15, H_MASTERPAGE, 0);
+        }
+        // PP/ST toggle pill (only Page A)
+        if (masterPage_ == 0) {
+            const int px = 414, py = 322;
+            rect(px, py, 60, 14);
+            text(px + 4, py + 3, session_.delayPingPong ? "DLY:PP" : "DLY:ST");
+            addHit(px, py, 60, 14, H_PP, 0);
         }
     }
 
@@ -2457,7 +2495,7 @@ void ExpanderEditor::writeDragToSession(int kind, int slot, float v) {
             case 5: session_.delayDamping = v; break;
             case 6: session_.reverbDecay = v; break;
             case 7: session_.reverbDamping = v; break;
-            case 8: session_.masterScSource = static_cast<int>(std::lround(v * 64.0)); break;
+            case 8: session_.masterScSource = static_cast<int>(std::lround(v * 32.0)); break;
             case 9: session_.masterAttack = 0.5 * std::pow(200.0, v); break;
             case 10: session_.masterRelease = 15.0 * std::pow(80.0, v); break;
             case 11: session_.masterScHpf = v * 2000.0; break;

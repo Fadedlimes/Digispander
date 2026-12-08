@@ -370,7 +370,7 @@ int main() {
         CHECK(std::fabs(s.trackPan[2] - (-0.5)) < 1e-6);  // 0.25 * 2 - 1
         CHECK(std::fabs(s.masterAttack - 0.5 * std::pow(200.0, 0.5)) < 1e-6);
         CHECK(std::fabs(s.masterThreshold - (-30.0)) < 1e-6);  // -40 + 0.25*40
-        CHECK(s.masterScSource == 32);                          // round(64/127*64) ~ 32
+        CHECK(s.masterScSource == 16);                          // round(64/127*32) ~ 16
 
         const juce::var v = SessionJson::toVar(s);
         Session t = SessionJson::fromVar(v);
@@ -551,7 +551,7 @@ int main() {
         // SCS at page1 i=0: x=6,y=52
         ed.debugMouseDown(6 + 5, 40 + 12 + 5);
         CHECK(ed.debugChoicePopupOpen());
-        CHECK(ed.debugChoicePopupNumItems() == 65);
+        CHECK(ed.debugChoicePopupNumItems() == 33);
         CHECK(ed.debugChoicePopupAbsSlot() == 8);
         ed.debugApplyChoicePopup(5);
         CHECK(!ed.debugChoicePopupOpen());
@@ -927,6 +927,36 @@ int main() {
         CHECK(ed.debugPalModalOpen());
     }
 
+    // ---- strata builtin bank sanity ----
+    {
+        auto lib = strata::makeBuiltinLibrary();
+        CHECK(lib->banks.size() == 16);
+        for (size_t b = 0; b < lib->banks.size(); ++b) {
+            CHECK((int)lib->banks[b].data.size() == 64);
+            for (int f = 0; f < 64; ++f) {
+                bool finite = true; bool nonsilent = false;
+                for (int i = 0; i < 256; ++i) {
+                    if (!std::isfinite(lib->banks[b].data[f][i])) finite = false;
+                    if (std::fabs(lib->banks[b].data[f][i]) > 1e-6f) nonsilent = true;
+                }
+                CHECK(finite);
+                CHECK(nonsilent);
+            }
+        }
+        // non-silent audio output
+        auto modu = createModule("strata");
+        expander::StrataModule* sm = dynamic_cast<expander::StrataModule*>(modu.get());
+        sm->setLibrary(lib);
+        sm->prepare(48000.0, 256);
+        sm->setParam(0, 0.0);
+        MidiEvent on; on.type=MidiEvent::NoteOn; on.channel=0; on.a=60; on.b=100; on.value=1;
+        std::vector<float> L(256,0),R(256,0),in(256,0);
+        sm->process(&on,1,in.data(),in.data(),L.data(),R.data(),256);
+        bool any=false;
+        for (int i=0;i<256;++i) if (std::fabs(L[i])>1e-6f) any=true;
+        CHECK(any);
+    }
+
     // ---- strata user wav loader ----
     {
         // write temp wavs
@@ -960,7 +990,7 @@ int main() {
         writeWav(d+"/a.wav",16,2);
         writeWav(d+"/b.wav",32,2);
         auto lib = strata::loadWithUserDir(d);
-        CHECK(lib->banks.size() == 10);
+        CHECK(lib->banks.size() == 18);
         // render bank 8
         auto modu = createModule("strata");
         expander::StrataModule* sm = dynamic_cast<expander::StrataModule*>(modu.get());

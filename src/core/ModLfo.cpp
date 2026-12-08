@@ -22,6 +22,11 @@ void ModLfo::reset() {
 void ModLfo::setParam(int index, double norm) {
     if (index < 0 || index >= 8) return;
     norm_[static_cast<size_t>(index)] = std::clamp(norm, 0.0, 1.0);
+    if (index == 4 && std::fabs(norm_[4] - 0.5) < 0.006) fadeEnv_ = 1.0;
+    if (index == 6) {
+        const int m = choiceIndex(4, norm_[6]);
+        if (m == 2) holdVal_ = waveValue();
+    }
 }
 
 int ModLfo::destIndex() const { return choiceIndex(25, norm_[0]); }
@@ -63,7 +68,6 @@ float ModLfo::advance(int numSamples, double bpm) {
     const double depth = depthBipolar();
     if (std::fabs(depth) < 1e-5) return 0.0f;
     if (modeIndex() == 3 && oneDone_) return 0.0f;
-    if (modeIndex() == 3 && oneDone_) return 0.0f;
 
     const double spd = norm_[2];
     const int mi = multIndex();
@@ -82,12 +86,23 @@ float ModLfo::advance(int numSamples, double bpm) {
         if (modeIndex() == 3) { oneDone_ = true; break; }
     }
 
-    if (modeIndex() == 2)  // HOLD: phase advanced in background; return latched sample
+    if (modeIndex() == 2) {  // HOLD: update fadeEnv first
+        const double fade = norm_[4];
+        if (modeIndex() == 0) fadeEnv_ = 1.0;
+        else if (std::fabs(fade - 0.5) < 0.006) fadeEnv_ = 1.0;
+        else if (fade < 0.5) fadeEnv_ = std::max(0.0, fadeEnv_ - dt * (0.5 - fade) * 8.0);
+        else if (fade > 0.5) fadeEnv_ = std::min(1.0, fadeEnv_ + dt * (fade - 0.5) * 8.0);
         return static_cast<float>(holdVal_ * depth * fadeEnv_);
+    }
 
     const double fade = norm_[4];
-    if (fade < 0.5) fadeEnv_ = std::max(0.0, fadeEnv_ - dt * (0.5 - fade) * 8.0);
-    else if (fade > 0.5) fadeEnv_ = std::min(1.0, fadeEnv_ + dt * (fade - 0.5) * 8.0);
+    if (modeIndex() == 0) {
+        fadeEnv_ = 1.0;
+    } else {
+        if (std::fabs(fade - 0.5) < 0.006) fadeEnv_ = 1.0;
+        else if (fade < 0.5) fadeEnv_ = std::max(0.0, fadeEnv_ - dt * (0.5 - fade) * 8.0);
+        else if (fade > 0.5) fadeEnv_ = std::min(1.0, fadeEnv_ + dt * (fade - 0.5) * 8.0);
+    }
 
     const float v = waveValue() * static_cast<float>(depth * fadeEnv_);
     return std::clamp(v, -1.0f, 1.0f);

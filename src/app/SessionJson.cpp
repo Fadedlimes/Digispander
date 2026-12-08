@@ -79,6 +79,7 @@ juce::var SessionJson::toVar(const Session& s) {
 
     obj->setProperty("delayBpm", s.delayBpm);
     obj->setProperty("delayDivision", s.delayDivision);
+    obj->setProperty("delayPingPong", s.delayPingPong);
     obj->setProperty("delayFeedback", s.delayFeedback);
     obj->setProperty("delayDamping", s.delayDamping);
     obj->setProperty("delayMix", s.delayMix);
@@ -195,6 +196,7 @@ Session SessionJson::fromVar(const juce::var& v) {
     };
     getD("delayBpm", s.delayBpm);
     getD("delayDivision", s.delayDivision);
+    if (obj->hasProperty("delayPingPong")) s.delayPingPong = (bool)obj->getProperty("delayPingPong");
     getD("delayFeedback", s.delayFeedback);
     getD("delayDamping", s.delayDamping);
     getD("delayMix", s.delayMix);
@@ -208,7 +210,11 @@ Session SessionJson::fromVar(const juce::var& v) {
     getD("masterRelease", s.masterRelease);
     getD("masterMakeup", s.masterMakeup);
     getD("masterGain", s.masterGain);
-    if (obj->hasProperty("masterScSource")) s.masterScSource = obj->getProperty("masterScSource");
+    if (obj->hasProperty("masterScSource")) {
+        int v = obj->getProperty("masterScSource");
+        if (v >= 33 && v <= 64) v -= 32;
+        s.masterScSource = std::clamp(v, 0, 32);
+    }
     getD("masterScHpf", s.masterScHpf);
     getD("masterCompMix", s.masterCompMix);
     if (obj->hasProperty("usbSend")) s.usbSend = obj->getProperty("usbSend");

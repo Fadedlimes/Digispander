@@ -47,14 +47,14 @@ TEST(arp_cc_does_not_clobber_param_mirror) {
     CHECK_NEAR(e.paramMirror(0, 0), pm, 1e-6);  // SYNTH mirror untouched
 }
 
-TEST(master_scs_reaches_33_and_64) {
+TEST(master_scs) {
     AudioEngine e;
     e.prepare(48000.0, 64);
     e.setCcPickup(false);
-    e.setMasterFxParam(8, 33.0 / 64.0);
-    CHECK(e.masterScSource() == 33);  // T1*
-    e.setMasterFxParam(8, 1.0);
-    CHECK(e.masterScSource() == 64);  // C16*
+    e.setMasterFxParam(8, 16.0 / 32.0);  // TRK16 (1..16)
+    CHECK(e.masterScSource() == 16);
+    e.setMasterFxParam(8, 32.0 / 32.0);  // CH16 (17..32)
+    CHECK(e.masterScSource() == 32);
 }
 
 TEST(master_cc_updates_master_seq_not_synth) {

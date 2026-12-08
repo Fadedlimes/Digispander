@@ -79,18 +79,57 @@ const char* ThumpModule::dynamicParamName(int index, int machineChoice) const {
 
 void ThumpModule::process(const MidiEvent* events, int n, const float*, const float*,
                           float* L, float* R, int frames) {
-    const float velSens = static_cast<float>(norm_[5]);
-    for (int i = 0; i < n; ++i) {
-        if (events[i].type == MidiEvent::NoteOn && events[i].b > 0)
-            runner_.trigger(machine_, events[i].a, events[i].b / 127.0f, velSens);
+    MidiEvent ev[256];
+    int nn = std::min(n, 256);
+    for (int k = 0; k < nn; ++k) ev[k] = events[k];
+    for (int a = 1; a < nn; ++a) {
+        const MidiEvent key = ev[a];
+        int b = a - 1;
+        while (b >= 0 && ev[b].sampleOffset > key.sampleOffset) { ev[b + 1] = ev[b]; --b; }
+        ev[b + 1] = key;
     }
-    runner_.setDrive(static_cast<float>(norm_[1]));
-    runner_.setPageB(static_cast<float>(normToValue(specs_[2], norm_[2])),
-                     static_cast<float>(normToValue(specs_[3], norm_[3])),
-                     static_cast<float>(norm_[4]),
-                     static_cast<float>(normToValue(specs_[6], norm_[6])),
-                     static_cast<float>(normToValue(specs_[7], norm_[7])));
-    runner_.process(L, R, frames);
+    const float velSens = static_cast<float>(norm_[5]);
+    int pos = 0;
+    int evt = 0;
+    auto applyParams = [&]() {
+        runner_.setDrive(static_cast<float>(norm_[1]));
+        runner_.setPageB(static_cast<float>(normToValue(specs_[2], norm_[2])),
+                         static_cast<float>(normToValue(specs_[3], norm_[3])),
+                         static_cast<float>(norm_[4]),
+                         static_cast<float>(normToValue(specs_[6], norm_[6])),
+                         static_cast<float>(normToValue(specs_[7], norm_[7])));
+    };
+    while (evt < nn) {
+        int off = ev[evt].sampleOffset;
+        if (off < 0) off = 0;
+        if (off > frames) off = frames;
+        if (off > pos) {
+            applyParams();
+            runner_.process(L + pos, R + pos, off - pos);
+            pos = off;
+        }
+        int lowestNote = -1;
+        float maxVel = 0.0f;
+        bool hasNote = false;
+        int curOff = off;
+        while (evt < nn && ev[evt].sampleOffset == curOff) {
+            if (ev[evt].type == MidiEvent::NoteOn && ev[evt].b > 0) {
+                if (!hasNote || ev[evt].a < lowestNote) lowestNote = ev[evt].a;
+                float v = ev[evt].b / 127.0f;
+                if (v > maxVel) maxVel = v;
+                hasNote = true;
+            }
+            ++evt;
+        }
+        if (hasNote) {
+            applyParams();
+            runner_.trigger(machine_, lowestNote, maxVel, velSens);
+        }
+    }
+    if (pos < frames) {
+        applyParams();
+        runner_.process(L + pos, R + pos, frames - pos);
+    }
 }
 
 }  // namespace expander

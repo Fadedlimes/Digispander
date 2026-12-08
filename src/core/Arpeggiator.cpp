@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "MidiClock.h"
+#include "ParameterMap.h"
 
 namespace expander {
 
@@ -22,6 +23,7 @@ void Arpeggiator::reset() {
     for (int i = 0; i < 128; ++i) { held_[i] = false; latch_[i] = false; vel_[i] = 0; }
     for (int i = 0; i < kMaxNotes; ++i) { notes_[i] = 0; order_[i] = 0; }
     numNotes_ = 0;
+    orderLen_ = 0;
     phase_ = 0.0;
     step_ = 0;
     arpNote_ = -1;
@@ -31,13 +33,13 @@ void Arpeggiator::setParam(int index, double norm) {
     norm = std::clamp(norm, 0.0, 1.0);
     const ArpMode oldMode = arpMode_;
     switch (index) {
-        case 0: arpMode_ = static_cast<ArpMode>(std::min(2, static_cast<int>(norm * 3.0))); break;
-        case 1: dir_ = static_cast<ArpDir>(std::min(5, static_cast<int>(norm * 6.0))); break;
-        case 2: rate_ = std::min(7, static_cast<int>(norm * 8.0)); break;
-        case 3: octaves_ = std::min(3, static_cast<int>(norm * 4.0)); break;  // 0..3 -> 1..4 oct
+        case 0: arpMode_ = static_cast<ArpMode>(std::min(2, choiceIndex(3, norm))); break;
+        case 1: dir_ = static_cast<ArpDir>(std::min(5, choiceIndex(6, norm))); break;
+        case 2: rate_ = std::min(7, choiceIndex(8, norm)); break;
+        case 3: octaves_ = std::min(3, choiceIndex(4, norm)); break;
         case 4: gate_ = 0.10 + norm * 0.90; break;
         case 5: swing_ = 0.50 + norm * 0.25; break;
-        case 6: velMode_ = static_cast<ArpVel>(std::min(2, static_cast<int>(norm * 3.0))); break;
+        case 6: velMode_ = static_cast<ArpVel>(std::min(2, choiceIndex(3, norm))); break;
         case 7: bpmInternal_ = 40.0 + norm * 200.0; break;
         default: break;
     }
@@ -45,6 +47,7 @@ void Arpeggiator::setParam(int index, double norm) {
     // can never stick. The NoteOff is emitted at offset 0 on the next process().
     if (oldMode == HOLD && arpMode_ != HOLD) {
         for (auto& l : latch_) l = false;
+        orderLen_ = 0;
         rebuildActive();  // ON rebuilds from held_; OFF yields an empty pool
         if (arpNote_ >= 0) {
             pendingNoteOff_ = true;
@@ -81,20 +84,22 @@ void Arpeggiator::setParam(int index, double norm) {
 
 void Arpeggiator::onNoteOn(int note, int vel) {
     if (note < 0 || note >= 128) return;
-    // In HOLD, a fresh press after all keys were released starts a new latch.
     if (arpMode_ == HOLD) {
         bool anyHeld = false;
         for (int i = 0; i < 128; ++i) anyHeld = anyHeld || held_[i];
         if (!anyHeld) {
             for (int i = 0; i < 128; ++i) latch_[i] = false;
             numNotes_ = 0;
+            orderLen_ = 0;
         }
     }
     if (!held_[note]) {
         held_[note] = true;
         vel_[note] = vel;
         if (arpMode_ == HOLD) latch_[note] = true;
-        if (numNotes_ < kMaxNotes) order_[numNotes_++] = note;
+        bool already = false;
+        for (int i = 0; i < orderLen_; ++i) if (order_[i] == note) { already = true; break; }
+        if (!already && orderLen_ < kMaxNotes) order_[orderLen_++] = note;
     }
     rebuildActive();
 }
@@ -102,7 +107,13 @@ void Arpeggiator::onNoteOn(int note, int vel) {
 void Arpeggiator::onNoteOff(int note) {
     if (note < 0 || note >= 128) return;
     held_[note] = false;
-    // Rebuild the active set from held (ON) or latch (HOLD).
+    // remove from order_ without truncating
+    int w = 0;
+    for (int i = 0; i < orderLen_; ++i) {
+        if (order_[i] == note) continue;
+        order_[w++] = order_[i];
+    }
+    orderLen_ = w;
     rebuildActive();
 }
 
@@ -116,12 +127,17 @@ void Arpeggiator::rebuildActive() {
     }
     numNotes_ = n;
     for (int i = 0; i < n; ++i) notes_[i] = tmp[i];  // ascending
-    // Press-order list restricted to still-active notes.
+    // Press-order list restricted to still-active notes, preserving press order.
     int m = 0;
-    for (int i = 0; i < numNotes_ && m < kMaxNotes; ++i) {
+    for (int i = 0; i < orderLen_; ++i) {
         const int note = order_[i];
         const bool on = (arpMode_ == HOLD) ? latch_[note] : held_[note];
         if (on) order_[m++] = note;
+    }
+    orderLen_ = m;
+    // If order_ empty but notes exist, seed it.
+    if (orderLen_ == 0 && numNotes_ > 0) {
+        for (int i = 0; i < numNotes_ && i < kMaxNotes; ++i) order_[orderLen_++] = notes_[i];
     }
 
     // Build the step sequence (fixed capacity 64 = kMaxNotes * 4 octaves).
@@ -135,19 +151,49 @@ void Arpeggiator::rebuildActive() {
         ++seqLen_;
     };
     const int octs = octaves_ + 1;
+    // Build full sorted multi-octave ascending index sequence first.
+    struct Pair { int noteIdx; int oct; };
+    Pair up[kSeqCap];
+    int upLen = 0;
+    for (int o = 0; o < octs; ++o)
+        for (int i = 0; i < numNotes_; ++i) {
+            if (upLen < kSeqCap && notes_[i] + 12 * o < 128) {
+                up[upLen].noteIdx = i;
+                up[upLen].oct = o;
+                ++upLen;
+            }
+        }
     switch (dir_) {
-        case UP:   for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(notes_[i], o); break;
-        case DOWN: for (int o = 0; o < octs; ++o) for (int i = numNotes_ - 1; i >= 0; --i) pushNote(notes_[i], o); break;
-        case ORDER:
-            for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(order_[i], o);
+        case UP:
+            for (int i = 0; i < upLen; ++i) pushNote(notes_[up[i].noteIdx], up[i].oct);
             break;
+        case DOWN:
+            for (int i = upLen - 1; i >= 0; --i) pushNote(notes_[up[i].noteIdx], up[i].oct);
+            break;
+        case ORDER: {
+            // press-order across octaves
+            Pair ord[kSeqCap]; int ordLen = 0;
+            for (int o = 0; o < octs; ++o)
+                for (int i = 0; i < orderLen_; ++i) {
+                    // find index of order_[i] in notes_
+                    int ni = -1;
+                    for (int j = 0; j < numNotes_; ++j) if (notes_[j] == order_[i]) { ni = j; break; }
+                    if (ni >= 0 && ordLen < kSeqCap && notes_[ni] + 12 * o < 128) {
+                        ord[ordLen].noteIdx = ni; ord[ordLen].oct = o; ++ordLen;
+                    }
+                }
+            for (int i = 0; i < ordLen; ++i) pushNote(notes_[ord[i].noteIdx], ord[i].oct);
+            break;
+        }
         case UPDN:
-            for (int o = 0; o < octs; ++o) for (int i = 0; i < numNotes_; ++i) pushNote(notes_[i], o);
-            for (int o = octs - 1; o >= 0; --o) for (int i = numNotes_ - 2; i >= 0; --i) pushNote(notes_[i], o);
+            for (int i = 0; i < upLen; ++i) pushNote(notes_[up[i].noteIdx], up[i].oct);
+            if (upLen > 1)
+                for (int i = upLen - 2; i >= 1; --i) pushNote(notes_[up[i].noteIdx], up[i].oct);
             break;
         case DNUP:
-            for (int o = 0; o < octs; ++o) for (int i = numNotes_ - 1; i >= 0; --i) pushNote(notes_[i], o);
-            for (int o = octs - 1; o >= 0; --o) for (int i = 1; i < numNotes_; ++i) pushNote(notes_[i], o);
+            for (int i = upLen - 1; i >= 0; --i) pushNote(notes_[up[i].noteIdx], up[i].oct);
+            if (upLen > 1)
+                for (int i = 1; i <= upLen - 2; ++i) pushNote(notes_[up[i].noteIdx], up[i].oct);
             break;
         default: break;
     }
@@ -195,6 +241,7 @@ int Arpeggiator::emit(MidiEvent* out, int cap, int count, MidiEvent::Type type, 
 }
 
 int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap, int frames) {
+    cycleStartTriggered_ = false;
     const double dt = 1.0 / sr_;
     const double nowSeconds = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -275,6 +322,7 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
                 if (before > 0 && numNotes_ == 0 && arpNote_ >= 0) {
                     count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i);
                     arpNote_ = -1;
+                    step_ = 0;
                 }
             } else {
                 count = emit(out, outCap, count, e.type, e.a, e.b, 0);
@@ -299,6 +347,8 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
                                 : (velMode_ == ACC) ? ((step_ % 4 == 0) ? 127 : 100)
                                 : (v > 0 ? v : 100);
                 count = emit(out, outCap, count, MidiEvent::NoteOn, arpNote_, vel, i);
+                if (seqLen_ > 0 && (step_ % seqLen_) == 0) cycleStartTriggered_ = true;
+                else if (dir_ == RAND && (step_ % std::max(1, numNotes_ * (octaves_ + 1))) == 0) cycleStartTriggered_ = true;
             }
         }
 
@@ -308,7 +358,6 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
             phase_ -= 1.0;
             if (arpNote_ >= 0) { count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i); arpNote_ = -1; }
             ++step_;
-            if (dir_ != RAND && seqLen_ > 0) step_ %= seqLen_;
             uint8_t v = 0;
             const int note = pickNote(step_, v);
             if (note >= 0) {
@@ -317,6 +366,8 @@ int Arpeggiator::process(const MidiEvent* in, int n, MidiEvent* out, int outCap,
                                 : (velMode_ == ACC) ? ((step_ % 4 == 0) ? 127 : 100)
                                 : (v > 0 ? v : 100);
                 count = emit(out, outCap, count, MidiEvent::NoteOn, arpNote_, vel, i);
+                if (seqLen_ > 0 && (step_ % seqLen_) == 0) cycleStartTriggered_ = true;
+                else if (dir_ == RAND && (step_ % std::max(1, numNotes_ * (octaves_ + 1))) == 0) cycleStartTriggered_ = true;
             }
         } else if (arpNote_ >= 0 && phase_ >= gate_) {
             count = emit(out, outCap, count, MidiEvent::NoteOff, arpNote_, 0, i);

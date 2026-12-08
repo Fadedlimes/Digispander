@@ -34,6 +34,7 @@ struct Session {
 
     double delayBpm = 120.0;
     double delayDivision = 0.5;
+    bool delayPingPong = true;
     double delayFeedback = 0.35;
     double delayDamping = 0.4;
     double delayMix = 0.3;
@@ -47,7 +48,7 @@ struct Session {
     double masterRelease = 100.0;
     double masterMakeup = 0.0;
     double masterGain = 0.0;
-    int masterScSource = 0;      // 0=MAIN,1..16=TRK,17..32=CH,33..48=T*,49..64=C*
+    int masterScSource = 0;      // 0=MAIN,1..16=TRK,17..32=CH (bypass)
     double masterScHpf = 0.0;    // Hz
     double masterCompMix = 1.0;
     bool usbSend = true;

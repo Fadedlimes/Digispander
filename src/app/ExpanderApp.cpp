@@ -86,6 +86,7 @@ void ExpanderApp::applySession() {
 
     engine_.setDelayTempo(session_.delayBpm);
     engine_.setDelayDivision(session_.delayDivision);
+    engine_.setDelayPingPong(session_.delayPingPong);
     engine_.setDelayFeedback(session_.delayFeedback);
     engine_.setDelayDamping(session_.delayDamping);
     engine_.setDelayMix(session_.delayMix);
@@ -104,8 +105,13 @@ void ExpanderApp::applySession() {
     engine_.setMasterCompMix(session_.masterCompMix);
     // Seed masterMirror_ so the MASTER tab knobs reflect the loaded session.
     {
+        int dlyIdx = 0; double best = 1e9;
+        for (int k = 0; k < 12; ++k) {
+            double d = std::fabs(kDelayDivisions[k].beats - session_.delayDivision);
+            if (d < best) { best = d; dlyIdx = k; }
+        }
         const double mv[16] = {
-            session_.delayDivision / 2.0,
+            dlyIdx / 11.0,
             session_.delayFeedback / 0.95,
             session_.delayMix,
             session_.reverbSize,
@@ -113,7 +119,7 @@ void ExpanderApp::applySession() {
             session_.delayDamping,
             session_.reverbDecay,
             session_.reverbDamping,
-            session_.masterScSource / 64.0,
+            session_.masterScSource / 32.0,
             std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0),
             std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0),
             session_.masterScHpf / 2000.0,

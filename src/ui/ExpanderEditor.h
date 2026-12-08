@@ -245,12 +245,13 @@ private:
     unsigned int lastNoteOn_ = 0;
     unsigned int lastCc_ = 0;
     float noteFlash_ = 0.0f;
+    float strataAudioEnv_ = 0.0f;
 
     enum HitAction {
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
         H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_MODAL_BG, H_DEVICE, H_MAP,
-        H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
+        H_PP, H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
         H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO, H_STRATA_3D,
         H_POPUP, H_POPUPITEM

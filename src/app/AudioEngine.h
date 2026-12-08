@@ -18,6 +18,13 @@
 
 namespace expander {
 
+struct DelayDivision { double beats; const char* label; };
+static constexpr DelayDivision kDelayDivisions[12] = {
+    {0.125, "1/32"}, {1.0/6.0, "1/16T"}, {0.25, "1/16"}, {1.0/3.0, "1/8T"},
+    {0.375, "1/16D"}, {0.5, "1/8"}, {2.0/3.0, "1/4T"}, {0.75, "1/8D"},
+    {1.0, "1/4"}, {4.0/3.0, "1/2T"}, {1.5, "1/4D"}, {2.0, "1/2"}
+};
+
 struct Session;
 
 // Lightweight POD telemetry frames (trivially copyable, lock-free friendly).
@@ -45,6 +52,7 @@ public:
 
     // Lock-free telemetry (polled by the UI timer).
     float trackPeak(int track) const;
+    float channelPeak(int track) const;
     float masterPeak() const;
     float compGainReduction() const;
     unsigned int noteOnCount() const;
@@ -91,6 +99,7 @@ public:
     void setDelayFeedback(double f);
     void setDelayMix(double m);
     void setDelayDamping(double d);
+    void setDelayPingPong(bool p);
     void setReverbSize(double s);
     void setReverbDecay(double d);
     void setReverbMix(double m);
@@ -101,7 +110,7 @@ public:
     void setMasterRelease(double ms);
     void setMasterMakeup(double db);
     void setMasterGain(double db);
-    void setMasterScSource(int s);   // 0=MAIN,1..16=TRK,17..32=CH,33..48=T*,49..64=C*
+    void setMasterScSource(int s);   // 0=MAIN,1..16=TRK,17..32=CH (bypass)
     void setMasterScHpf(double hz);
     void setMasterCompMix(double m);
     int masterScSource() const { return masterScSource_.load(std::memory_order_relaxed); }
@@ -214,6 +223,7 @@ private:
 
     // Telemetry (lock-free atomics).
     std::array<std::atomic<float>, kNumTracks> trackPeak_;
+    std::array<std::atomic<float>, kNumTracks> synthPeak_{};
     std::atomic<float> masterPeak_{0.0f};
     std::atomic<float> compGR_{0.0f};
     std::atomic<unsigned int> noteOnCount_{0};
@@ -221,7 +231,7 @@ private:
     std::atomic<unsigned int> ccCount_{0};
     std::atomic<int> midiRx_{0};
     std::atomic<int> ccBank_{1};
-    std::atomic<int> ccFocus_{0};
+    std::atomic<int> ccFocus_{1};
     std::atomic<int> activeTab_{0};
     std::atomic<int> synthPage_{0};
     std::atomic<int> focusTrack_{0};
