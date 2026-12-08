@@ -1,111 +1,185 @@
 # Digispander
-<img width="962" height="913" alt="image" src="https://github.com/user-attachments/assets/1de19ded-40c3-4ca1-8ee5-0468dad475ac" />
-A standalone desktop application (Linux / macOS / Windows) that acts as a
-software expander for the Elektron Digitakt II, Digitakt I, and future
-Digi/Synt boxes.
 
-> **Status: cross-platform beta.** The UI is a minimal 1-bit monochrome pixel
-> prototype. DSP and the runtime plugin ABI are stable; the UI is intentionally
-> lean. All DSP is vendored under `third_party/` so a fresh clone builds with no
-> sibling directories required.
+<img width="962" height="913" alt="Digispander Screenshot" src="https://github.com/user-attachments/assets/1de19ded-40c3-4ca1-8ee5-0468dad475ac" />
 
-It does two things:
+Digispander is a standalone software expander engineered specifically for the Elektron Digitakt II, Digitakt I, and compatible grooveboxes. It pairs 1:1 with hardware tracks over multitrack USB audio and USB MIDI, transforming your sampler into a 16-channel multitimbral synthesizer workstation, insert/send FX processor, and master bus chain.
 
-1. **Hosts a suite of MIDI-controlled synth modules** on 16 channels (8 on MK1).
-   Any Digitakt track set to MIDI channel N drives app channel N, and any channel
-   can be assigned any module (TB-303, VA poly, FM, phase distortion, granular,
-   single-voice drum, ...). Every module exposes the same 2 pages x 8 parameters
-   = 16 params, mapped 1:1 to the Digitakt MIDI track's 16 freely-assignable CC
-   slots (CC 16-31 / CC 70-85). Notes, velocity, pitch-bend and aftertouch drive
-   the engine. The granular module consumes the paired Digitakt track audio.
-2. **Takes the Digitakt II's multitrack USB audio** (Overwitch on Linux,
-   Overbridge/CoreAudio/ASIO/WDM on macOS/Windows), applies per-track insert FX
-   (3-band EQ + drive), shared send FX (tempo delay + reverb) and a master stereo
-   compressor with sidechain, then outputs to local monitors and the Digitakt.
+Digispander can also run in standalone mode on macOS, Windows, and Linux with any standard 2-channel audio interface and USB MIDI controller.
 
-## Audio backends
+---
 
-- **Linux:** `JackAudioIO` (libjack / PipeWire) with Overwitch 42ch DT2 / 12ch
-  DT1 auto-connect.
-- **macOS / Windows:** `JuceAudioIO` (`juce::AudioDeviceManager`) using
-  Overbridge (CoreAudio / ASIO / WDM). Also works with any standard 2-ch
-  interface, so you can test all synths/ARP/FX without a Digitakt.
-- **Linux fallback:** `--juce-audio` forces the JUCE backend; `--audio-device=NAME`
-  picks a specific output device.
+## Architecture Overview
 
-## Running pre-built downloads
+Digispander operates on two synchronized pipelines:
 
-Every push uploads per-platform builds to GitHub Actions
-([Actions](../../actions)), and pushing a `v*` tag (e.g. `v0.1.0-beta`)
-attaches zipped packages to a [Release](../../releases):
+1. **16-Channel Multitimbral Sound Engine:** Each of the 16 channels can load any internal synthesis or drum engine. Channels map 1:1 to Digitakt MIDI tracks (Channels 1–16) and are driven by note, velocity, pitch bend, and aftertouch data.
+2. **Multitrack USB Audio Processor:** Captures multitrack USB audio from the Digitakt (via Overwitch on Linux or Overbridge/CoreAudio/ASIO on macOS and Windows). Each input track receives dedicated insert FX, stereo sends to shared delay and reverb processors, and routing into a master bus compressor with keyable sidechain ducking.
 
-- **Linux** (`Digispander-linux-x64.zip`): unzip, `chmod +x Digispander`,
-  then run `./Digispander` (needs JACK/PipeWire + Overwitch for Digitakt I/O).
-- **macOS** (`Digispander-macos.zip`): unzip and open `Digispander.app`. The
-  app is unsigned, so either Right-Click → **Open**, or run
-  `xattr -cr Digispander.app` in Terminal to clear the quarantine flag.
-- **Windows** (`Digispander-windows-x64.zip`): unzip and run `Digispander.exe`.
-  If SmartScreen appears, choose **More info → Run anyway**.
+### The 8x2 Parameter Rule
+To match Elektron hardware workflow, every sound engine conforms to a strict **2 pages x 8 parameters (16 parameters total)** specification. These parameters map directly to the 16 user-assignable CC slots on Digitakt MIDI tracks (CC 16–31 on Bank 1, or CC 70–85 on Bank 2):
+- **Page A (Slots 0–7):** Engine-specific synthesis parameters (oscillators, wavetable position, machine types, FM ratios, etc.).
+- **Page B (Slots 8–15):** Standardized melodic envelope and filter controls (Attack, Decay, Sustain, Release, Cutoff, Resonance, Envelope Modulation, Volume).
 
-No compiler or CMake needed for these.
+---
 
-## Build (all platforms)
+## Sound Engine Lineup (12 Engines)
 
+### Wavetable Synthesis
+- **strata:** 8-voice polyphonic wavetable synthesizer.
+  - Features 16 built-in 64-frame banks (8 procedural harmonic/analog banks + 8 curated CC0-1.0 acoustic and morphing banks from AKWF-FREE and WaveEdit-Online).
+  - Supports loading custom 256/512/1024/2048-sample single-cycle `.wav` tables from disk.
+  - Bilinear inter-frame and intra-frame morphing with per-sample position smoothing.
+  - Per-sample Cytomic Zero-Delay Feedback (ZDF) 2-pole state-variable filter with resonance gain compensation.
+  - Stereo detuned unison and an audio-reactive 1-bit 3D isometric waterfall visualizer.
+
+### Machinedrum Percussion & Synthesizers (via OP-XY-MNMD)
+- **thump:** Authentic Elektron Machinedrum bass drum engine. Hosts 5 distinct kick models (TR-909 style, TR-808 style, acoustic, and distorted) with pitch sweep, sample-accurate slicing, and polyphonic chord root-note trigger arbitration.
+- **alloy:** Comprehensive Machinedrum metal and percussion engine. Houses 22 selectable drum models covering snares, claps, rimshots, hi-hats, cymbals, toms, and percussion.
+- **monobox:** Elektron Monomachine pure-synthesis module. Provides 8 classic digital synthesis models, including SID-6581 emulation, Superwave SAW, and VO-6 vocal synthesis.
+
+### Physical Modeling & Macro Oscillators (via Mutable Instruments)
+- **rings:** Polyphonic modal and sympathetic string resonator based on Mutable Instruments Rings. Features 6 resonator models (modal strings, sympathetic strings, modulated/inharmonic strings, 2-op FM, western chords) with up to 4-voice polyphony.
+- **plaits:** Multi-model macro oscillator based on Mutable Instruments Plaits. Provides 24 distinct synthesis engines covering virtual analog, waveshaping, additive, FM, grain, speech, chords, and physical modeling.
+
+### Classic & Subtractive Synthesizers
+- **tb303:** Acid bassline synthesizer using open303/rosic DSP. Features authentic 18 dB diode ladder emulation, accent dynamics, slide articulation, and square/saw oscillators.
+- **vapoly:** Virtual analog subtractive polyphonic synthesizer. Features multi-waveform primary oscillators, sub-oscillator, detune width, and low-pass filtering with resonance compensation.
+- **superwave:** High-density multi-sawtooth unison synthesizer designed for supersaw pads, stabs, and leads.
+- **fm:** 4-operator algorithmic frequency modulation synthesizer with configurable operator ratios, modulation indices, and feedback loops.
+- **pd:** Dual-waveform phase distortion synthesizer inspired by Casio CZ-series architecture.
+
+### Live Audio Granular
+- **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures.
+
+---
+
+## Modulation, Arpeggiator & Master Bus
+
+### Dual Mod LFOs (Per Channel)
+Every channel includes two independent modulation LFOs:
+- **7 Waveforms:** Triangle, Sine, Square, Saw Down, Ramp Up, Exponential, and Sample & Hold (Random).
+- **4 Trigger Modes:** Free (continuous), Trig (restarts phase on note), Hold (latches one sample per note), and One (single-cycle shot).
+- **Tempo Sync:** Multipliers from x0.25 to x16 synced to MIDI clock, as well as un-synced free frequency (0.05 to 20 Hz).
+- **Fade Envelope:** Integrated bipolar fade-in / fade-out envelope.
+- **Routing:** Can modulate any of the 16 synth parameters or 8 track FX parameters without altering saved base values.
+
+### Arpeggiator (Per Channel)
+- **Modes:** Off, On, Hold (latches played notes).
+- **Directions:** Up, Down, Order (note played order), Up/Down, Down/Up, and Random.
+- **Clock Sync:** 8 musical divisions (4 bars to 1/32T) with swing (50% to 75%) and octave expansion (1 to 4 octaves).
+- **Cycle Retrigger:** Retriggers slow LFO cycles at sequence step 0 during Hold-Arp playback.
+
+### Track Insert FX (Tracks 1–16)
+- **3-Band EQ:** Parametric mid band plus low-shelf and high-shelf filters.
+- **Overdrive:** Saturation and drive stage for track warmth and distortion.
+- **Routing:** Independent pan, channel level, delay send, and reverb send per track.
+
+### Shared Master FX & Bus Chain
+- **Master Delay:**
+  - Snapped to 12 musical beat divisions (1/32 to 1/2, including dotted and triplet subdivisions).
+  - Synchronized dynamically to incoming MIDI clock BPM.
+  - Fractional delay buffer interpolation with one-pole smoothing eliminates clock-jitter crackle.
+  - Switchable true alternating Left/Right Ping-Pong (`DLY:PP`) and dual stereo mode (`DLY:ST`).
+- **Master Reverb:** Algorithmic stereo space processor with adjustable room size, decay time, high-frequency damping, and mix.
+- **Stereo Master Compressor & SCS:**
+  - Full dynamics control: Threshold, Ratio, Attack, Release, Makeup Gain, and High-Pass Sidechain Filter.
+  - **Streamlined 33-Source Sidechain (SCS):** Select from `MAIN`, `TRK1–16`, or `CH1–16`. Selecting any individual track or synth channel automatically routes it to the sidechain detector while bypassing it from the compressor gain reduction stage, eliminating kick ducking without complex routing.
+- **Safety Limiter:** Global soft ceiling and NaN/Inf isolation preventing bus overload.
+- **Session Recorder:** Integrated 24-bit WAV session recorder capturing post-master output directly to disk.
+
+---
+
+## User Interface & Aesthetic
+
+- **1-Bit Pixel Aesthetic:** Custom rendering engine running at a native 480x456 resolution (scaled integer 2x to 960x912) using the DINOBYTE pixel font.
+- **Context-Sensitive CC Focus:**
+  - **SCR Mode (Default):** Incoming MIDI CCs (CC 70–85 / CC 16–31) follow the currently selected UI screen (Synth, Arpeggiator, LFO, Track FX, or Master FX).
+  - **SYN Mode:** MIDI CCs remain strictly pinned to channel synth parameters regardless of what tab is on screen.
+  - Toggle instantly between modes using the **`C`** key or top-bar control.
+- **Modular 1-Bit Visualizers:** Integrated 30 Hz real-time audio-reactive visualizers, including Conway's Game of Life, Voronoi tessellation, topographic contours, oscilloscopes, and Strata's 3D isometric hidden-line waterfall.
+- **Palette Editor (`[PAL]`):** Built-in two-tone color customization with live hex editing, slider controls, and an automatic contrast protection guard to prevent unreadable interfaces.
+
+---
+
+## Audio Backends & Routing
+
+| OS | Audio Driver | Recommended Routing | Fallback Mode |
+| :--- | :--- | :--- | :--- |
+| **Linux** | JACK / PipeWire | [Overwitch](https://github.com/dagargo/overwitch) (42-ch DT2 / 12-ch DT1 auto-connect) | `--juce-audio` (ALSA/PulseAudio) |
+| **macOS** | JUCE / CoreAudio | Elektron Overbridge Aggregate Device | Standard 2-ch CoreAudio interface |
+| **Windows** | JUCE / ASIO | Elektron Overbridge ASIO Driver | Standard ASIO or WASAPI device |
+
+*Running without Elektron hardware:* Digispander defaults to standard two-channel stereo output when no multitrack device is detected. All sound engines, arpeggiators, and effects can be played directly from standard MIDI keyboards or USB controllers.
+
+---
+
+## Installation & Pre-built Binaries
+
+Pre-compiled binary packages are generated on every release:
+
+- **Linux** (`Digispander-linux-x64.zip`): Unzip, make executable (`chmod +x Digispander`), and launch `./Digispander`. Requires JACK or PipeWire-JACK.
+- **macOS** (`Digispander-macos.zip`): Unzip and launch `Digispander.app`. If macOS Gatekeeper flags the application as unsigned, right-click and choose **Open**, or run:
+  ```bash
+  xattr -cr Digispander.app
+  ```
+- **Windows** (`Digispander-windows-x64.zip`): Unzip and run `Digispander.exe`. If Windows SmartScreen appears, click **More info -> Run anyway**.
+
+---
+
+## Building from Source
+
+### Prerequisites
+- C++17 compliant compiler (GCC 9+, Clang 10+, or MSVC 2019+).
+- CMake 3.20 or newer.
+- Linux only: `libjack-dev` or `pipewire-jack` (`pkg-config jack`).
+- macOS/Windows: No external audio dependencies required; JUCE is configured automatically via CMake.
+
+### Build Instructions
 ```bash
+git clone https://github.com/Fadedlimes/Digispander.git
+cd Digispander
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-- **Linux** needs `libjack` (`pkg-config jack`) and a C++17 compiler.
-- **macOS** (Xcode CLT) and **Windows** (Visual Studio 2022 + CMake) need no
-  extra audio libs; JUCE is fetched automatically.
+### Launch
+- **Linux (Overwitch):**
+  ```bash
+  ./build/Expander_artefacts/Release/Digispander
+  ```
+- **Hardware Diagnostics Probe:**
+  ```bash
+  ./build/expander_probe_artefacts/Release/expander_probe
+  ```
 
-## Run
+---
 
-- **Linux (Overwitch):** start `overwitch-service`, then
-  `./build/Expander_artefacts/Release/Digispander` (or `.../Digispander` on
-  single-config generators).
-- **macOS / Windows:** put the Digitakt in Overbridge mode, then launch
-  `Digispander` from the build artefacts (or your IDE). No Digitakt? The
-  JUCE backend runs on the default sound card so you can play any synth/ARP/FX
-  from a MIDI keyboard.
-
-### Probe / diagnostics (Linux)
-
-```bash
-./build/expander_probe_artefacts/Release/expander_probe
-```
-
-## Layout
+## Repository Structure
 
 ```
-src/core/      Module SDK, Channel, Arpeggiator, MIDI ring, param/CC map, Session, plugins
-src/fx/        EQ, drive, delay, reverb, compressor, biquad
-src/modules/   tb303, vapoly, fm, pd, granular, thump, alloy, superwave
-src/app/       AudioEngine, AudioBackend (JackAudioIO + JuceAudioIO), MIDI, app shell, probe
-src/ui/        1-bit pixel renderer (WidgetHint auto-rendering, preset browser)
-third_party/   vendored Open303/rosic, OP-XY-MNMD Machinedrum DSP (+ notices)
-tests/         hardware-free unit + loopback tests
+src/
+├── app/       # Application lifecycle, JACK/JUCE audio drivers, MIDI routing, session JSON
+├── core/      # RT-safe engine core, channels, voice runners, ModLfo, Arpeggiator, parameter maps
+├── fx/        # Biquad filters, 3-band EQ, overdrive, ping-pong delay, reverb, master compressor
+├── modules/   # 12 internal sound engines (strata, thump, alloy, monobox, rings, plaits, tb303, etc.)
+└── ui/        # 1-bit pixel graphics engine, visualizers, popups, and Digispander editor
+third_party/   # Vendored DSP sources (Open303, OP-XY-MNMD, Mutable Instruments)
+tests/         # Automated headless unit, DSP, and MIDI loopback test suites
+tools/         # Wavetable packaging and offline development scripts
 ```
 
-## Reuse
+---
 
-All DSP is vendored under `third_party/` (see `third_party/THIRD_PARTY_NOTICES.md`).
-Override with `-DEXPANDER_SIMPLE303_DIR=...`, `-DEXPANDER_SIMPLE606_DIR=...`,
-`-DEXPANDER_SIMPLEX0X_DIR=...` to point at local checkouts.
+## Licensing & Trademarks
 
-## Docs
-
-- [docs/OVERWITCH.md](docs/OVERWITCH.md) - setup and channel map
-- [docs/CC_MAP.md](docs/CC_MAP.md) - default 16-CC parameter map
-- [docs/MODULE_AUTHORING.md](docs/MODULE_AUTHORING.md) - writing a new module
-- [docs/PLUGINS.md](docs/PLUGINS.md) - runtime-loadable module plugins
-- [docs/DIGIKIT_BRIDGE.md](docs/DIGIKIT_BRIDGE.md) - proposed Digikit Enhanced Mode
-
-## Licensing & Open Source Parity
-
-- **Digispander Source Code & Core DSP (`expander_core`):** Released under the **MIT License**. You are free to reuse, modify, port to embedded microcontrollers (Daisy/Teensy), or adapt the sound engines into your own projects.
-- **Third-Party DSP:** Vendored DSP from Mutable Instruments (`rings`, `plaits`), OP-XY-MNMD (`thump`, `alloy`, `monobox`), and Open303 (`tb303`) are licensed under their respective MIT licenses (see `THIRD_PARTY_NOTICES.md`).
-- **Compiled Application Binary:** The standalone desktop application links against the JUCE framework under the **GNU General Public License v3 (GPLv3)**.
-- **Trademarks:** Digitakt, Syntakt, Digitone, Machinedrum, and Monomachine are registered trademarks of Elektron Music Machines MAV AB. Digispander is an independent open-source project and is not affiliated with or endorsed by Elektron.
+- **Digispander Core Engine & Sound Engines (`expander_core`):** Released under the **MIT License**. Core DSP, voice runners, and utilities contain zero JUCE dependencies and are designed for reuse in standalone code, microcontroller firmware, or audio plugins.
+- **Third-Party DSP Components:**
+  - OP-XY-MNMD (`thump`, `alloy`, `monobox`): MIT License.
+  - Mutable Instruments Eurorack (`rings`, `plaits`): MIT License.
+  - Open303 / rosic (`tb303`): MIT License / GPL compliant.
+  - Adventure Kid Waveforms (`AKWF-FREE`): CC0-1.0 Public Domain Dedication.
+  - WaveEdit Community Archive (`wavedit-online`): CC0-1.0 Public Domain Dedication.
+  *(See `third_party/THIRD_PARTY_NOTICES.md` for full copyright texts).*
+- **Compiled Desktop Binary:** The final desktop application binary links against JUCE under the **GNU General Public License v3 (GPLv3)**.
+- **Trademarks:** Digitakt, Syntakt, Digitone, Machinedrum, Monomachine, and Overbridge are registered trademarks of Elektron Music Machines MAV AB. Digispander is an independent open-source project and is not affiliated with, sponsored by, or endorsed by Elektron.
