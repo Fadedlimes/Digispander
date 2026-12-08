@@ -108,7 +108,7 @@ class Algorithms {
   };
      
   inline RenderFn GetRenderer(int n, int modulation_source, bool additive) {
-    for (const RendererSpecs* r = renderers_; r->n; ++r) {
+    for (extern const RendererSpecs* r = renderers_; r->n; ++r) {
       if (r->n == n && \
           r->modulation_source == modulation_source && \
           r->additive == additive) {
@@ -119,7 +119,7 @@ class Algorithms {
   }
   
   inline void Compile(int algorithm) {
-    const uint8_t* opcodes = opcodes_[algorithm];
+    extern const uint8_t* opcodes = opcodes_[algorithm];
     for (int i = 0; i < num_operators; ) {
       uint8_t opcode = opcodes[i];
 
@@ -189,23 +189,23 @@ class Algorithms {
   }
   
   RenderCall render_call_[NUM_ALGORITHMS][num_operators];
-  static const uint8_t opcodes_[NUM_ALGORITHMS][num_operators];
-  static const RendererSpecs renderers_[];
+  static extern const uint8_t opcodes_[NUM_ALGORITHMS][num_operators];
+  static extern const RendererSpecs renderers_[];
   
   DISALLOW_COPY_AND_ASSIGN(Algorithms);
 };
 
 /* static */
-template<> const uint8_t Algorithms<4>::opcodes_[][4];  // From DX100
+template<> extern const uint8_t Algorithms<4>::opcodes_[][4];  // From DX100
 
 /* static */
-template<> const Algorithms<4>::RendererSpecs Algorithms<4>::renderers_[];
+template<> extern const Algorithms<4>::RendererSpecs Algorithms<4>::renderers_[];
 
 /* static */
-template<> const uint8_t Algorithms<6>::opcodes_[][6];  // From DX7
+template<> extern const uint8_t Algorithms<6>::opcodes_[][6];  // From DX7
 
 /* static */
-template<> const Algorithms<6>::RendererSpecs Algorithms<6>::renderers_[];
+template<> extern const Algorithms<6>::RendererSpecs Algorithms<6>::renderers_[];
 
 }  // namespace fm
 
