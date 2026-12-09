@@ -47,7 +47,7 @@ To match Elektron hardware workflow, every sound engine conforms to a strict **2
 - **superwave:** High-density multi-sawtooth unison synthesizer designed for supersaw pads, stabs, and leads.
 - **fm:** 4-operator algorithmic frequency modulation synthesizer with configurable operator ratios, modulation indices, and feedback loops.
 - **pd:** Dual-waveform phase distortion synthesizer inspired by Casio CZ-series architecture.
-
+- **stratim** Minitaur/Sirin inspired mono synth.
 ### Live Audio Granular
 - **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures.
 
