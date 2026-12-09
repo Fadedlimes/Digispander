@@ -20,6 +20,8 @@ AudioEngine::AudioEngine() {
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& ch : arpMirror_)
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
+    for (auto& ch : configMirror_)
+        for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& tr : trackMirror_)
         for (auto& p : tr) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& ch : lfoMirror_)
@@ -49,7 +51,7 @@ void AudioEngine::prepare(double sampleRate, int maxBlock) {
     scBypassR_.assign(static_cast<size_t>(maxBlock), 0.0f);
     silent_.assign(static_cast<size_t>(maxBlock), 0.0f);
     chanEvents_.reserve(256);
-    arpEvents_.reserve(256);
+    arpEvents_.resize(256);
     workEvents_.reserve(512);
     pendingNoteOffs_.reserve(64);
 
@@ -84,6 +86,19 @@ void AudioEngine::setModule(int channel, std::unique_ptr<Module> module) {
             modParamMirror_[static_cast<size_t>(channel)][static_cast<size_t>(i)].store(
                 v, std::memory_order_relaxed);
         }
+        const int nc = module->numConfigParams();
+        for (int i = 0; i < 8; ++i) {
+            const float v = (i < nc)
+                                ? static_cast<float>(valueToNorm(module->configParams()[i],
+                                                               module->configParams()[i].def))
+                                : -1.0f;
+            configMirror_[static_cast<size_t>(channel)][static_cast<size_t>(i)].store(
+                v, std::memory_order_relaxed);
+            if (i < nc) module->setConfigParam(i, v);
+        }
+    } else {
+        for (int i = 0; i < 8; ++i)
+            configMirror_[static_cast<size_t>(channel)][static_cast<size_t>(i)].store(-1.0f, std::memory_order_relaxed);
     }
     prevSynthModMask_[static_cast<size_t>(channel)] = 0;
     synthPeak_[static_cast<size_t>(channel)].store(0.0f, std::memory_order_relaxed);
@@ -739,6 +754,23 @@ void AudioEngine::setArpMirror(int channel, int index, float v) {
         .store(v, std::memory_order_relaxed);
 }
 
+void AudioEngine::setChannelConfigParam(int ch, int index, double norm) {
+    if (ch < 0 || ch >= kNumChannels || index < 0 || index >= 8) return;
+    auto mod = module(ch);
+    if (mod) mod->setConfigParam(index, norm);
+    configMirror_[static_cast<size_t>(ch)][static_cast<size_t>(index)].store(static_cast<float>(norm), std::memory_order_relaxed);
+}
+
+float AudioEngine::configMirror(int ch, int index) const {
+    if (ch < 0 || ch >= kNumChannels || index < 0 || index >= 8) return -1.0f;
+    return configMirror_[static_cast<size_t>(ch)][static_cast<size_t>(index)].load(std::memory_order_relaxed);
+}
+
+void AudioEngine::setConfigMirror(int ch, int index, float v) {
+    if (ch < 0 || ch >= kNumChannels || index < 0 || index >= 8) return;
+    configMirror_[static_cast<size_t>(ch)][static_cast<size_t>(index)].store(v, std::memory_order_relaxed);
+}
+
 void AudioEngine::setSlotCc(int channel, int slot, int cc) {
     if (channel < 0 || channel >= kNumChannels || slot < 0 || slot >= 16) return;
     ccMap_[static_cast<size_t>(channel)][static_cast<size_t>(slot)] = cc;
@@ -1016,6 +1048,10 @@ void AudioEngine::syncToSession(Session& s) const {
         for (int i = 0; i < 16; ++i) {
             const float v = lfoMirror(c, i);
             if (v >= 0.0f) s.channelLfo[static_cast<size_t>(c)][static_cast<size_t>(i)] = v;
+        }
+        for (int i = 0; i < 8; ++i) {
+            const float v = configMirror(c, i);
+            if (v >= 0.0f) s.channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)] = v;
         }
     }
     s.lfoCcLock = lfoCcLock_.load(std::memory_order_relaxed);

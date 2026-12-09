@@ -65,6 +65,7 @@ add_library(expander_core STATIC
     src/modules/rings/RingsModule.cpp
     src/modules/plaits/PlaitsModule.cpp
     src/modules/strata/StrataModule.cpp
+    src/modules/stratim/StratimModule.cpp
     src/modules/strata/WavetableBank.cpp
     third_party/mutable_plaits/plaits/resources.cc
     third_party/mutable_plaits/plaits/dsp/voice.cc

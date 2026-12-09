@@ -247,16 +247,16 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
         float a2 = g * a1;
         float a3 = g * a2;
         // L
-        float inputL = mixL_[i] - svfIc2L_ - k * svfIc1L_;
-        float v1 = a1 * svfIc1L_ + a2 * inputL;
-        float v2 = svfIc2L_ + a2 * svfIc1L_ + a3 * inputL;
+        float v3L = mixL_[i] - svfIc2L_;
+        float v1 = a1 * svfIc1L_ + a2 * v3L;
+        float v2 = svfIc2L_ + a2 * svfIc1L_ + a3 * v3L;
         svfIc1L_ = 2.0f * v1 - svfIc1L_;
         svfIc2L_ = 2.0f * v2 - svfIc2L_;
         float ssL = v2;
         // R
-        float inputR = mixR_[i] - svfIc2R_ - k * svfIc1R_;
-        float v1r = a1 * svfIc1R_ + a2 * inputR;
-        float v2r = svfIc2R_ + a2 * svfIc1R_ + a3 * inputR;
+        float v3R = mixR_[i] - svfIc2R_;
+        float v1r = a1 * svfIc1R_ + a2 * v3R;
+        float v2r = svfIc2R_ + a2 * svfIc1R_ + a3 * v3R;
         svfIc1R_ = 2.0f * v1r - svfIc1R_;
         svfIc2R_ = 2.0f * v2r - svfIc2R_;
         float ssR = v2r;

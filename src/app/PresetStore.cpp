@@ -54,6 +54,11 @@ bool PresetStore::save(const PresetData& p) {
         for (double v : p.arp) aa.add(v);
         obj.getDynamicObject()->setProperty("arp", juce::var(aa));
     }
+    if (p.hasConfig) {
+        juce::Array<juce::var> ca;
+        for (double v : p.configParams) ca.add(v);
+        obj.getDynamicObject()->setProperty("configParams", juce::var(ca));
+    }
     juce::FileOutputStream out(dir.getChildFile(juce::String(p.name) + ".json"));
     if (out.openedOk() == false) return false;
     const juce::String js = juce::JSON::toString(obj);
@@ -78,6 +83,12 @@ bool PresetStore::load(const std::string& moduleId, const std::string& name, Pre
         out.hasArp = true;
         for (int i = 0; i < 8 && i < aa->size(); ++i) out.arp[static_cast<size_t>(i)] = (*aa)[i];
     }
+    const juce::var cv = v.getProperty("configParams", juce::var());
+    const auto* ca = cv.getArray();
+    if (ca) {
+        out.hasConfig = true;
+        for (int i = 0; i < 8 && i < ca->size(); ++i) out.configParams[static_cast<size_t>(i)] = (*ca)[i];
+    }
     return true;
 }
 
@@ -94,9 +105,20 @@ bool PresetStore::seedFactory(const std::string& moduleId) {
     PresetData base;
     base.moduleId = moduleId;
     base.hasArp = mod->supportsArp();
+    base.hasConfig = mod->numConfigParams() > 0;
     for (int i = 0; i < 16; ++i) {
         const ParamSpec& ps = mod->params()[i];
         base.params[static_cast<size_t>(i)] = valueToNorm(ps, ps.def);
+    }
+    if (base.hasConfig) {
+        for (int i = 0; i < 8; ++i) {
+            if (i < mod->numConfigParams()) {
+                const ParamSpec& ps = mod->configParams()[i];
+                base.configParams[static_cast<size_t>(i)] = valueToNorm(ps, ps.def);
+            } else {
+                base.configParams[static_cast<size_t>(i)] = 0.5;
+            }
+        }
     }
     for (int i = 0; i < 8; ++i) base.arp[static_cast<size_t>(i)] = (i == 7) ? 0.4 : 0.0;
     base.name = "INIT";

@@ -130,3 +130,22 @@ TEST(md_hat_choke) {
     CHECK(ohAloneE > 1e-8);
     CHECK(ohE < ohAloneE * 0.25);
 }
+TEST(md_drive_preserves_headroom) {
+    MdVoiceRunner clean, driven;
+    clean.prepare(48000.0);
+    driven.prepare(48000.0);
+    clean.setFamily(MdFamily::THUMP);
+    driven.setFamily(MdFamily::THUMP);
+    clean.setPageB(20.0f, 20000.0f, 0.0f, 0.0f, 0.0f);
+    driven.setPageB(20.0f, 20000.0f, 0.0f, 0.0f, 0.0f);
+    clean.setDrive(0.0f);
+    driven.setDrive(1.0f);
+    clean.trigger(0, 60, 1.0f, 0.0f);
+    driven.trigger(0, 60, 1.0f, 0.0f);
+    std::vector<float> Lc(1024), Rc(1024), Ld(1024), Rd(1024);
+    clean.process(Lc.data(), Rc.data(), 1024);
+    driven.process(Ld.data(), Rd.data(), 1024);
+    CHECK(peak(Lc) > 0.1f);
+    CHECK(peak(Ld) >= peak(Lc) * 0.9f);
+    CHECK(peak(Ld) <= 1.05f);
+}

@@ -13,7 +13,9 @@ struct PresetData {
     std::string name;
     std::array<double, 16> params{};
     std::array<double, 8> arp{};
+    std::array<double, 8> configParams{};
     bool hasArp = false;
+    bool hasConfig = false;
 };
 
 class PresetStore {

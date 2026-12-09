@@ -186,6 +186,41 @@ DSP never disagree).
 | B | DRIVE | 30 | 0..1 | 0.2 | Drive |
 | B | VOL | 31 | -60..0 dB | 0 | Level |
 
+## Stratim (`stratim`)
+
+Minitaur/Sirin-inspired monophonic analog bass & lead synth. Dual PolyBLEP
+VCOs with hard sync and linear beat-frequency detune, pre-filter overdrive into
+a 2x-oversampled TPT/ZDF 4-pole ladder filter, dual ADSR envelopes, and an 8-slot
+non-CC `CFG` page (Page C) for glide curves, note priority, trigger mode, key
+tracking, and velocity sensitivity.
+
+| Page | Knob | CC | Range | Def | Widget |
+|------|------|----|-------|-----|--------|
+| A | OSC CFG | 16 | 0..7 (SAW/SQR × SYNC) | 0 | Choice |
+| A | VCO2 TUNE | 17 | -24..24 st | 0 | Bipolar |
+| A | BEAT HZ | 18 | -5..5 Hz | 0.3 | Bipolar |
+| A | VCO1 LVL | 19 | 0..1 | 0.75 | Level |
+| A | VCO2 LVL | 20 | 0..1 | 0.7 | Level |
+| A | CUTOFF | 21 | 20..18000 Hz log | 1400 | Filter |
+| A | RESO | 22 | 0..1 | 0.2 | Filter |
+| A | ENVMOD | 23 | -1..1 | 0.45 | Bipolar |
+| B | ATK | 24 | 0.5..3000 ms log | 2 ms | Envelope |
+| B | DEC | 25 | 5..4000 ms log | 450 ms | Envelope |
+| B | SUS | 26 | 0..100 % | 85 % | Envelope |
+| B | REL | 27 | 5..4000 ms log | 180 ms | Envelope |
+| B | F.ATK | 28 | 0.5..3000 ms log | 1 ms | Envelope |
+| B | F.DEC | 29 | 5..4000 ms log | 350 ms | Envelope |
+| B | F.SUS | 30 | 0..100 % | 15 % | Envelope |
+| B | VOL | 31 | -60..0 dB | -3 dB | Level |
+| CFG | F.REL | — | 5..4000 ms log | 250 ms | Envelope |
+| CFG | GLIDE | — | 0..1 (0..1.5 s quad) | 0 | Dial |
+| CFG | GLIDE TYP | — | 0..5 (EXP/LIN/LEG) | 0 | Choice |
+| CFG | PRIORITY | — | 0..2 (LAST/LOW/HIGH) | 0 | Choice |
+| CFG | TRIG MODE | — | 0..3 (RTRG+0/RETRIG/LEG+0/LEGATO) | 0 | Choice |
+| CFG | KEY TRK | — | 0..100 % | 50 % | Dial |
+| CFG | FLT VEL | — | 0..100 % | 35 % | Dial |
+| CFG | AMP VEL | — | 0..100 % | 50 % | Dial |
+
 ## Changing the range
 
 The CC numbers live in each module's `ParamSpec` table (see

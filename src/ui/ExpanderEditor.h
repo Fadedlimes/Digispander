@@ -38,6 +38,8 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void debugMouseDown(int x, int y) { handleMouseDown(x, y); }
     bool debugChoicePopupOpen() const { return choicePopup_.open; }
     bool debugOptModalOpen() const { return optModal_; }
@@ -72,6 +74,13 @@ public:
     void debugSetMode(int m) { session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m)); engine_.setProfile(session_.profile); }
     void debugSetParam(int i, double v) { engine_.setChannelParam(selectedChannel_, i, v); engine_.setParamMirror(selectedChannel_, i, v); }
     void debugSetLfoPage(int p) { lfoPage_ = p; }
+    int  debugFocusLevel() const { return focusLevel_; }
+    int  debugGridRow() const { return gridRow_; }
+    int  debugGridCol() const { return gridCol_; }
+    int  debugTracksFocus() const { return tracksFocus_; }
+    int  debugGetFocusLevel() const { return focusLevel_; }
+    int  debugGetGridRow() const { return gridRow_; }
+    int  debugGetGridCol() const { return gridCol_; }
 
 private:
     void timerCallback() override;
@@ -128,6 +137,13 @@ private:
     void addHit(int x, int y, int w, int h, int action, int arg);
     void handleHit(int action, int arg);
     void writeDragToSession(int kind, int slot, float v);
+    float getParamNorm(int kind, int slot) const;
+    void applyParamNorm(int kind, int slot, float v);
+    void resetParamDefault(int kind, int slot);
+    int discreteChoiceCount(int kind, int slot) const;
+    void gridDims(int& outCols, int& outRows) const;
+    void focusedSlot(int& outKind, int& outAbsSlot) const;
+    void focusedRect(int& ax, int& ay, int& aw, int& ah) const;
     int pageCount() const;   // 3 when the channel module supports the arpeggiator, else 2
     void cyclePage(int dir);
     void drawPresetBrowser();
@@ -186,7 +202,10 @@ private:
     int gridCol_ = 0;            // grid cursor col
 
     int dragParam_ = -1;
-    int dragKind_ = 0;  // 0 none, 1 param, 2 fx, 3 master
+    int dragKind_ = 0;  // 0 none, 1 param, 2 fx, 3 master, 4 lfo
+    int dragStartX_ = 0, dragStartY_ = 0, dragLastX_ = 0, dragLastY_ = 0;
+    float dragVal_ = 0.0f;
+    bool dragMoved_ = false;
 
     // Track hotkeys (1-8, double-tap = upper bank 9-16).
     int trackBank_ = 0;
@@ -254,6 +273,7 @@ private:
         H_PP, H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
         H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO, H_STRATA_3D,
+        H_CFG,
         H_POPUP, H_POPUPITEM
     };
 

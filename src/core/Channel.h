@@ -20,6 +20,7 @@ public:
     std::shared_ptr<Module> modulePtr() const { return std::atomic_load(&module_); }
 
     void setParam(int index, double norm);
+    void setConfigParam(int index, double norm);
     void setArpParam(int index, double norm) { arp_.setParam(index, norm); }
     Arpeggiator& arp() { return arp_; }
     ModLfo& lfos(int i) { return lfos_[static_cast<size_t>(i)]; }

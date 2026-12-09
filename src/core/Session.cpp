@@ -55,6 +55,17 @@ void Session::reset() {
     constexpr double kLfoDef[8] = {0.0, 0.0, 0.5, 3.0 / 7.0, 0.5, 0.0, 0.0, 0.5};
     for (auto& lfo : channelLfo)
         for (int i = 0; i < 16; ++i) lfo[static_cast<size_t>(i)] = kLfoDef[i % 8];
+    for (int c = 0; c < kNumChannels; ++c) {
+        auto mod = createModule(channelModule[static_cast<size_t>(c)]);
+        for (int i = 0; i < 8; ++i) {
+            if (mod && i < mod->numConfigParams()) {
+                channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
+                    valueToNorm(mod->configParams()[i], mod->configParams()[i].def);
+            } else {
+                channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)] = 0.5;
+            }
+        }
+    }
     lfoCcLock = false;
     for (auto& c : customCcMap) c.fill(-1);
     channelGain.fill(1.0);

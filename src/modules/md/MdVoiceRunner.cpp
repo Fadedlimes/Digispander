@@ -141,7 +141,7 @@ void MdVoiceRunner::applyPageB(float& s) {
     }
     if (drive_ > 0.0001f) {
         const float g = 1.0f + drive_ * 8.0f;
-        s = std::tanh(s * g) / g;
+        s = std::tanh(s * g) / std::tanh(g);
     }
     if (hpfOn_) s = static_cast<float>(hpf_.process(s));
     if (lpfOn_) s = static_cast<float>(lpf_.process(s));

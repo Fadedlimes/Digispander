@@ -62,6 +62,9 @@ public:
     void setParamMirror(int channel, int index, float v);
     float arpMirror(int channel, int index) const;
     void setArpMirror(int channel, int index, float v);
+    void setChannelConfigParam(int ch, int index, double norm);
+    float configMirror(int ch, int index) const;
+    void setConfigMirror(int ch, int index, float v);
     uint32_t channelNoteCount(int channel) const;
 
     // Dual per-channel LFO.
@@ -260,6 +263,7 @@ private:
     std::array<std::array<std::atomic<float>, 16>, kNumChannels> paramMirror_;
     std::array<std::array<std::atomic<float>, 16>, kNumChannels> modParamMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumChannels> arpMirror_;
+    std::array<std::array<std::atomic<float>, 8>, kNumChannels> configMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumTracks> trackMirror_;
     std::array<std::atomic<float>, 16> masterMirror_;
     std::atomic<int> masterScSource_{0};

@@ -51,6 +51,9 @@ juce::var SessionJson::toVar(const Session& s) {
     juce::Array<juce::var> clfos;
     for (const auto& l : s.channelLfo) clfos.add(arrayToVar(l));
     obj->setProperty("channelLfo", juce::var(clfos));
+    juce::Array<juce::var> ccfgs;
+    for (const auto& c : s.channelConfigParam) ccfgs.add(arrayToVar8(c));
+    obj->setProperty("channelConfigParam", juce::var(ccfgs));
     obj->setProperty("lfoCcLock", s.lfoCcLock);
 
     juce::Array<juce::var> ccMaps;
@@ -158,6 +161,26 @@ Session SessionJson::fromVar(const juce::var& v) {
         if (arr != nullptr) {
             for (int i = 0; i < 16 && i < arr->size(); ++i) {
                 varToArray((*arr)[i], s.channelLfo[static_cast<size_t>(i)]);
+            }
+        }
+    }
+    if (obj->hasProperty("channelConfigParam")) {
+        const auto* arr = obj->getProperty("channelConfigParam").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < 16 && i < arr->size(); ++i) {
+                varToArray8((*arr)[i], s.channelConfigParam[static_cast<size_t>(i)]);
+            }
+        }
+    } else {
+        for (int c = 0; c < 16; ++c) {
+            auto mod = createModule(s.channelModule[static_cast<size_t>(c)]);
+            for (int i = 0; i < 8; ++i) {
+                if (mod && i < mod->numConfigParams()) {
+                    s.channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
+                        valueToNorm(mod->configParams()[i], mod->configParams()[i].def);
+                } else {
+                    s.channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)] = 0.5;
+                }
             }
         }
     }

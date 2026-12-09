@@ -1,3 +1,4 @@
+#include "ModuleRegistry.h"
 #include "test_util.h"
 
 #include <vector>
@@ -141,4 +142,56 @@ TEST(compressor_sc_hpf_changes_detector) {
     CHECK(std::isfinite(noHpf));
     CHECK(std::isfinite(withHpf));
     CHECK(std::fabs(noHpf - withHpf) > 1e-6);  // HPF alters the detector response
+}
+TEST(stratim_voice_priority_glide_ladder) {
+    auto m = expander::createModule("stratim");
+    CHECK(m != nullptr);
+    if (!m) return;
+    CHECK(std::string(m->id()) == "stratim");
+    CHECK(m->numParams() == 16);
+    CHECK(m->numConfigParams() == 8);
+    CHECK(m->supportsArp() == true);
+
+    m->prepare(48000.0, 256);
+    std::vector<float> L(256, 0.0f), R(256, 0.0f);
+
+    // Initial render should be silence
+    m->process(nullptr, 0, nullptr, nullptr, L.data(), R.data(), 256);
+    for (float s : L) CHECK(s == 0.0f);
+
+    // NoteOn trigger test
+    expander::MidiEvent ev[2]{};
+    ev[0].type = expander::MidiEvent::NoteOn;
+    ev[0].channel = 0; ev[0].a = 36; ev[0].b = 100; // C2 bass
+    m->process(ev, 1, nullptr, nullptr, L.data(), R.data(), 256);
+    float maxAmp = 0.0f;
+    for (float s : L) {
+        CHECK(std::isfinite(s));
+        maxAmp = std::max(maxAmp, std::abs(s));
+    }
+    CHECK(maxAmp > 0.01f);
+
+    // Hard sync (OSC CFG = 4: SAW+SYN) + maximum resonance stability test
+    m->setParam(0, 4.0 / 7.0); // OSC CFG SAW+SYN
+    m->setParam(6, 1.0);       // Max Resonance
+    m->setParam(5, 0.5);       // Mid Cutoff
+    m->process(nullptr, 0, nullptr, nullptr, L.data(), R.data(), 256);
+    for (float s : L) {
+        CHECK(std::isfinite(s));
+        CHECK(std::abs(s) < 8.0f); // Zero explosion / NaN
+    }
+
+    // High note priority & glide test
+    m->setConfigParam(3, 1.0); // HIGH priority
+    m->setConfigParam(1, 0.3); // GLIDE
+    ev[0].type = expander::MidiEvent::NoteOn; ev[0].a = 60; ev[0].b = 100; // C4
+    ev[1].type = expander::MidiEvent::NoteOn; ev[1].a = 48; ev[1].b = 100; // C3 (lower, ignored under HIGH)
+    m->process(ev, 2, nullptr, nullptr, L.data(), R.data(), 256);
+    for (float s : L) CHECK(std::isfinite(s));
+
+    // Release note
+    expander::MidiEvent off{};
+    off.type = expander::MidiEvent::NoteOff; off.channel = 0; off.a = 60;
+    m->process(&off, 1, nullptr, nullptr, L.data(), R.data(), 256);
+    for (float s : L) CHECK(std::isfinite(s));
 }

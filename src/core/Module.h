@@ -83,6 +83,10 @@ public:
     virtual bool isParamSlotActive(int index, int /*machineChoice*/) const {
         return index >= 0 && index < numParams();
     }
+    // Optional non-CC config parameters (up to 8), rendered on SYNTH Page C.
+    virtual int numConfigParams() const { return 0; }
+    virtual const ParamSpec* configParams() const { return nullptr; }
+    virtual void setConfigParam(int index, double norm) { (void)index; (void)norm; }
     // Display name for a slot (dynamic for MD Page A), "" when inactive.
     virtual const char* dynamicParamName(int index, int /*machineChoice*/) const {
         return (index >= 0 && index < numParams()) ? params()[index].name : "";

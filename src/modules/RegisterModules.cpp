@@ -14,6 +14,7 @@
 #include "rings/RingsModule.h"
 #include "plaits/PlaitsModule.h"
 #include "strata/StrataModule.h"
+#include "stratim/StratimModule.h"
 #include "superwave/SuperWaveModule.h"
 
 namespace expander {
@@ -30,6 +31,7 @@ void registerBuiltinModules() {
     registerModule("rings", [] { return std::unique_ptr<Module>(new RingsModule()); });
     registerModule("plaits", [] { return std::unique_ptr<Module>(new PlaitsModule()); });
     registerModule("strata", [] { return std::unique_ptr<Module>(new StrataModule()); });
+    registerModule("stratim", [] { return std::unique_ptr<Module>(new StratimModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
 }
 

@@ -16,6 +16,7 @@ struct Session {
     std::array<std::array<double, 16>, kNumChannels> channelParam{};
     std::array<std::array<double, 8>, kNumChannels> channelArp{};  // Page-C arpeggiator
     std::array<std::array<double, 16>, kNumChannels> channelLfo{};  // dual per-channel LFO
+    std::array<std::array<double, 8>, kNumChannels> channelConfigParam{};  // optional config params
     bool lfoCcLock = false;
     std::array<std::array<int, 16>, kNumChannels> customCcMap{};  // MIDI-learn CC per slot (-1 = default)
     std::array<double, kNumChannels> channelGain{};

@@ -19,6 +19,13 @@ void Channel::setParam(int index, double norm) {
     }
 }
 
+void Channel::setConfigParam(int index, double norm) {
+    auto mod = modulePtr();
+    if (mod) {
+        mod->setConfigParam(index, norm);
+    }
+}
+
 void Channel::prepare(double sampleRate, int maxBlock) {
     tmpL_.assign(static_cast<size_t>(maxBlock), 0.0f);
     tmpR_.assign(static_cast<size_t>(maxBlock), 0.0f);

@@ -197,10 +197,20 @@ void ExpanderEditor::handleHit(int action, int arg) {
                     session_.channelParam[static_cast<size_t>(selectedChannel_)]
                                       [static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
                 }
+                for (int i = 0; i < 8; ++i) {
+                    const float v = engine_.configMirror(selectedChannel_, i);
+                    session_.channelConfigParam[static_cast<size_t>(selectedChannel_)]
+                                              [static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
+                }
+                if (page_ >= pageCount()) page_ = pageCount() - 1;
             }
             break;
         }
-        case H_PAGE: if (tab_ == 3) { lfoPage_ ^= 1; repaint(); } else cyclePage(1); break;
+        case H_PAGE:
+            if (tab_ == 3) { lfoPage_ ^= 1; repaint(); }
+            else if (arg >= 0 && arg < pageCount()) { page_ = arg; engine_.setSynthPage(std::min(page_, 1)); repaint(); }
+            else cyclePage(1);
+            break;
         case H_MASTERPAGE: masterPage_ ^= 1; break;
         case H_PP: session_.delayPingPong = !session_.delayPingPong; engine_.setDelayPingPong(session_.delayPingPong); break;
         case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
@@ -358,12 +368,15 @@ void ExpanderEditor::debugConfigure(int tab, int page, int masterPage, int chann
 }
 
 int ExpanderEditor::pageCount() const {
-    return 2;  // SYNTH is strictly A/B; ARP is its own tab
+    const Module* m = engine_.module(selectedChannel_);
+    if (tab_ == 1 && m != nullptr && m->numConfigParams() > 0) return 3;
+    return 2;
 }
 
 void ExpanderEditor::cyclePage(int dir) {
-    page_ = (page_ + dir + 2) % 2;
-    engine_.setSynthPage(page_);
+    const int pc = pageCount();
+    page_ = (page_ + dir % pc + pc) % pc;
+    engine_.setSynthPage(std::min(page_, 1));
 }
 
 void ExpanderEditor::refreshPresetList() {
@@ -408,6 +421,13 @@ void ExpanderEditor::loadPresetAt(int index) {
             session_.channelArp[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)] =
                 pd.arp[static_cast<size_t>(i)];
         }
+    if (pd.hasConfig && m->numConfigParams() > 0)
+        for (int i = 0; i < 8; ++i) {
+            engine_.setChannelConfigParam(selectedChannel_, i, pd.configParams[static_cast<size_t>(i)]);
+            engine_.setConfigMirror(selectedChannel_, i, static_cast<float>(pd.configParams[static_cast<size_t>(i)]));
+            session_.channelConfigParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)] =
+                pd.configParams[static_cast<size_t>(i)];
+        }
     closePresetBrowser();
 }
 
@@ -418,6 +438,7 @@ void ExpanderEditor::savePresetNamed() {
     pd.moduleId = m->id();
     pd.name = presetName_.isEmpty() ? "PATCH-01" : presetName_.toStdString();
     pd.hasArp = m->supportsArp();
+    pd.hasConfig = m->numConfigParams() > 0;
     for (int i = 0; i < 16; ++i) {
         float v = engine_.paramMirror(selectedChannel_, i);
         if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)]);
@@ -425,9 +446,15 @@ void ExpanderEditor::savePresetNamed() {
     }
     if (pd.hasArp)
         for (int i = 0; i < 8; ++i) {
-            float v = engine_.paramMirror(selectedChannel_, i);
+            float v = engine_.arpMirror(selectedChannel_, i);
             if (v < 0.0f) v = 0.0f;
             pd.arp[static_cast<size_t>(i)] = v;
+        }
+    if (pd.hasConfig)
+        for (int i = 0; i < 8; ++i) {
+            float v = engine_.configMirror(selectedChannel_, i);
+            if (v < 0.0f) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)]);
+            pd.configParams[static_cast<size_t>(i)] = v;
         }
     PresetStore::save(pd);
     presetMode_ = 0;
@@ -1197,6 +1224,16 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
         };
         for (int s = 0; s <= 32; ++s) labels.push_back(scs(s));
         sel = std::clamp(engine_.masterScSource(), 0, 32);
+    } else if (tab == 5) {  // CFG
+        const Module* m = engine_.module(ch);
+        if (m == nullptr || slot < 0 || slot >= m->numConfigParams()) return false;
+        const ParamSpec& ps = m->configParams()[static_cast<size_t>(slot)];
+        const int N = ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+        if (N <= 4) return false;
+        for (int i = 0; i < N; ++i) labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
+        float v = engine_.configMirror(ch, slot);
+        if (v < 0.0f) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        sel = choiceIndex(N, v);
     } else return false;
 
     const int N = static_cast<int>(labels.size());
@@ -1284,10 +1321,21 @@ void ExpanderEditor::applyChoicePopup(int idx) {
                     const float v = engine_.paramMirror(ch, i);
                     session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
                 }
+                for (int i = 0; i < 8; ++i) {
+                    const float v = engine_.configMirror(ch, i);
+                    session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
+                }
+                if (selectedChannel_ == ch && page_ >= pageCount()) page_ = pageCount() - 1;
             }
             break;
         }
-        default: break;
+case 5: {  // CFG
+            engine_.setChannelConfigParam(ch, slot, static_cast<double>(idx + 0.5) / N);
+            engine_.setConfigMirror(ch, slot, static_cast<float>(idx + 0.5) / N);
+            if (slot >= 0 && slot < 8) session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / N;
+            break;
+        }
+default: break;
     }
     choicePopup_.open = false;
     repaint();
@@ -1584,7 +1632,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
             choicePopup_.selectedIdx = (choicePopup_.selectedIdx + 1) % N;
             choicePopup_.hoverIdx = choicePopup_.selectedIdx; repaint(); return true;
         }
-        if (kc == juce::KeyPress::returnKey || kc == juce::KeyPress::escapeKey || kc == ' ') {
+        if (kc == juce::KeyPress::returnKey || kc == ' ') {
             applyChoicePopup(choicePopup_.selectedIdx); return true;
         }
         return true;  // swallow other keys
@@ -1770,9 +1818,11 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
             focusLevel_ = 1; gridRow_ = 0; gridCol_ = 0; tracksFocus_ = 0;
             repaint(); return true;
         }
-    } else {
+    } else if (focusLevel_ == 1) {
         // Grid focus
+        if (kc == juce::KeyPress::escapeKey) { focusLevel_ = 0; repaint(); return true; }
         if (tab_ == 0) {
+            int cols = 4, rows = (n + 3) / 4;
             int col = tracksFocus_ % cols, row = tracksFocus_ / cols;
             if (up && row == 0) { focusLevel_ = 0; repaint(); return true; }
             if (left) col = (col + cols - 1) % cols;
@@ -1781,50 +1831,111 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
             else if (down) row = (row + 1) % rows;
             else if (kc == juce::KeyPress::returnKey) {
                 selectedChannel_ = tracksFocus_; lastFlwChannel_ = -1; setTab(1); repaint(); return true;
+            } else if (kc == juce::KeyPress::backspaceKey || kc == juce::KeyPress::deleteKey) {
+                // no param on tracks tab
             }
             tracksFocus_ = row * cols + col;
             if (tracksFocus_ >= n) tracksFocus_ = (tracksFocus_ + n - 1) % n;
             repaint(); return true;
-        } else if (tab_ == 1) {
-            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
-            if (left) {
-                if (gridCol_ == 0) { cyclePage(1); gridCol_ = 3; }
-                else gridCol_--;
-            } else if (right) {
-                if (gridCol_ == 3) { cyclePage(1); gridCol_ = 0; }
-                else gridCol_++;
-            } else if (up) gridRow_ = (gridRow_ + 1) % 2;
-            else if (down) gridRow_ = (gridRow_ + 1) % 2;
+        }
+        int cols, rows; gridDims(cols, rows);
+        if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
+        if (left) {
+            if (gridCol_ == 0 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
+                if (tab_ == 1) cyclePage(-1);
+                else if (tab_ == 3) lfoPage_ ^= 1;
+                else if (tab_ == 5) masterPage_ ^= 1;
+                int c2, r2; gridDims(c2, r2);
+                gridCol_ = c2 - 1;
+                if (gridRow_ >= r2) gridRow_ = r2 - 1;
+            } else {
+                gridCol_ = (gridCol_ + cols - 1) % cols;
+            }
+        } else if (right) {
+            if (gridCol_ == cols - 1 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
+                if (tab_ == 1) cyclePage(1);
+                else if (tab_ == 3) lfoPage_ ^= 1;
+                else if (tab_ == 5) masterPage_ ^= 1;
+                gridCol_ = 0;
+                int c2, r2; gridDims(c2, r2);
+                if (gridRow_ >= r2) gridRow_ = r2 - 1;
+            } else {
+                gridCol_ = (gridCol_ + 1) % cols;
+            }
+        } else if (up) {
+            if (gridRow_ > 0) gridRow_--;
+        } else if (down) {
+            gridRow_ = (gridRow_ + 1) % rows;
+        } else if (kc == juce::KeyPress::returnKey) {
+            const Module* mod = engine_.module(selectedChannel_);
+            if (tab_ == 2 && (!mod || !mod->supportsArp())) { repaint(); return true; }
+            if (tab_ == 1 && mod && mod->machineChoiceParamIndex() >= 0) {
+                int k, s; focusedSlot(k, s);
+                if (!mod->isParamSlotActive(s, currentMachineChoice())) { repaint(); return true; }
+            }
+            if (tab_ == 1 && page_ == 2) {
+                const Module* m2 = engine_.module(selectedChannel_);
+                int k, s; focusedSlot(k, s);
+                if (m2 == nullptr || s < 0 || s >= m2->numConfigParams()) { repaint(); return true; }
+            }
+            int k, s; focusedSlot(k, s);
+            const int N = discreteChoiceCount(k, s);
+            if (N > 4) {
+                int ax, ay, aw, ah; focusedRect(ax, ay, aw, ah);
+                int ptab = (tab_ == 1) ? (page_ == 2 ? 5 : 0) : (tab_ == 2) ? 1 : (tab_ == 3) ? 2 : (tab_ == 5) ? 3 : -1;
+                if (ptab >= 0) tryOpenChoicePopup(ptab, s, ax, ay, aw, ah);
+            } else {
+                focusLevel_ = 2;
+            }
             repaint(); return true;
-        } else if (tab_ == 3) {
-            // LFO: Left/Right edge flips LFO 1/2 page.
-            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
-            if (left) {
-                if (gridCol_ == 0) { lfoPage_ ^= 1; gridCol_ = 3; }
-                else gridCol_--;
-            } else if (right) {
-                if (gridCol_ == 3) { lfoPage_ ^= 1; gridCol_ = 0; }
-                else gridCol_++;
-            } else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
-            repaint(); return true;
-        } else if (tab_ == 5) {
-            // MASTER: Left/Right edge flips Page A/B (like SYNTH).
-            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
-            if (left) {
-                if (gridCol_ == 0) { masterPage_ ^= 1; gridCol_ = 3; }
-                else gridCol_--;
-            } else if (right) {
-                if (gridCol_ == 3) { masterPage_ ^= 1; gridCol_ = 0; }
-                else gridCol_++;
-            } else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
-            repaint(); return true;
-        } else {
-            if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
-            if (left) gridCol_ = (gridCol_ + cols - 1) % cols;
-            else if (right) gridCol_ = (gridCol_ + 1) % cols;
-            else if (up || down) gridRow_ = (gridRow_ + 1) % 2;
+        } else if (kc == juce::KeyPress::backspaceKey || kc == juce::KeyPress::deleteKey) {
+            int k, s; focusedSlot(k, s);
+            resetParamDefault(k, s);
             repaint(); return true;
         }
+        repaint(); return true;
+    } else {
+        // focusLevel_ == 2: active parameter edit
+        int k, s; focusedSlot(k, s);
+        const int N = discreteChoiceCount(k, s);
+        const bool shift = key.getModifiers().isShiftDown();
+        if (kc == juce::KeyPress::returnKey || kc == juce::KeyPress::escapeKey) {
+            focusLevel_ = 1; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::backspaceKey || kc == juce::KeyPress::deleteKey) {
+            resetParamDefault(k, s); repaint(); return true;
+        }
+        const bool inc = up || right || kc == '+' || kc == '=' || kc == juce::KeyPress::pageUpKey;
+        const bool dec = down || left || kc == '-' || kc == '_' || kc == juce::KeyPress::pageDownKey;
+        if (inc) {
+            if (N > 0) {
+                float cur = getParamNorm(k, s);
+                int ci = std::clamp(static_cast<int>(std::floor(std::clamp(cur, 0.0f, 0.999999f) * N)), 0, N - 1);
+                ci = (ci + 1) % N;
+                float nv = (N <= 1) ? 0.0f : (ci + 0.5f) / N;
+                applyParamNorm(k, s, nv);
+            } else {
+                float cur = getParamNorm(k, s);
+                float step = (kc == juce::KeyPress::pageUpKey) ? (1.0f / 16.0f) : (shift ? (1.0f / 256.0f) : (1.0f / 64.0f));
+                applyParamNorm(k, s, std::clamp(cur + step, 0.0f, 1.0f));
+            }
+            repaint(); return true;
+        }
+        if (dec) {
+            if (N > 0) {
+                float cur = getParamNorm(k, s);
+                int ci = std::clamp(static_cast<int>(std::floor(std::clamp(cur, 0.0f, 0.999999f) * N)), 0, N - 1);
+                ci = (ci - 1 + N) % N;
+                float nv = (N <= 1) ? 0.0f : (ci + 0.5f) / N;
+                applyParamNorm(k, s, nv);
+            } else {
+                float cur = getParamNorm(k, s);
+                float step = (kc == juce::KeyPress::pageDownKey) ? (1.0f / 16.0f) : (shift ? (1.0f / 256.0f) : (1.0f / 64.0f));
+                applyParamNorm(k, s, std::clamp(cur - step, 0.0f, 1.0f));
+            }
+            repaint(); return true;
+        }
+        return true;  // consume all keys in edit mode
     }
 
     // Page toggle (when not consumed by grid nav)
@@ -1981,11 +2092,15 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     }
                 }
                 text(cx, cy + 45, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
-                text(cx + 70, cy + 45, (focusLevel_==1 && gridRow_==row && gridCol_==col) ? "FC" : "");
-                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(cx + 44, cy + 55, 12, 4);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(cx + 49, cy + 55, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = cy + 55; yy < cy + 59; ++yy) hline(cx + 49, yy, 12);
+                    px(cx + 46, cy + 55); px(cx + 45, cy + 56); px(cx + 46, cy + 57);
+                    px(cx + 63, cy + 55); px(cx + 64, cy + 56); px(cx + 63, cy + 57);
+                }
                 addHit(cx, cy + 10, 110, 32, H_PARAM, idx);
             }
-        } else {
+        } else if (page_ != 2) {
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
             const int x = 6 + col * 118;
@@ -2021,11 +2136,43 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             text(x + 66, y + 78, "CC" + juce::String(ccForSlot(session_.ccBank, idx)));
             const juce::String sbd = lfoBadge(selectedChannel_, idx);
             if (sbd.isNotEmpty()) text(x + 90, y + 78, sbd);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+            }
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
+} else {
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
+                if (mod == nullptr || i >= mod->numConfigParams()) {
+                    rect(x, y + 12, 108, 60);
+                    continue;
+                }
+                const ParamSpec& ps = mod->configParams()[static_cast<size_t>(i)];
+                const int idx = i;
+                float v = engine_.configMirror(selectedChannel_, idx);
+                if (v < 0.0f) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)]);
+                if (v < 0.0f) v = 0.5f;
+                text(x, y, ps.name);
+                if (ps.hint == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, choiceLabel(ps, v));
+                else drawWidget(ps.hint, x, y + 12, 108, 60, v, idx);
+                const juce::String ro = valueReadout(ps, v);
+                text(x, y + 78, ro);
+                text(x + 66, y + 78, "CFG");
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
+                addHit(x, y + 12, 108, 60, H_CFG, idx);
+            }
         }
-        // 3D waterfall viewport for strata
         if (strataPageA) {
             const int vx0=242, vy0=40, vw=232, vh=256;
             rect(vx0, vy0, vw, vh);
@@ -2040,7 +2187,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             if (bankCount < 1) bankCount = 8;
             int bankIdx = std::clamp((int)std::lround(bankF * (float)(bankCount - 1)), 0, bankCount - 1);
             // smooth audio env from channel peak
-            float peak = engine_.channelPeak(selectedChannel_);
+            float peak = std::clamp(engine_.channelPeak(selectedChannel_), 0.0f, 1.0f);
             if (peak > strataAudioEnv_) strataAudioEnv_ = peak; else strataAudioEnv_ *= 0.80f;
             int activeSlice = std::clamp((int)std::lround(pos * 17.0f), 0, 17);
             int waveW = 194;
@@ -2102,12 +2249,14 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             text(vx0+4, vy0+4, "STRATA");
             addHit(vx0, vy0, vw, vh, H_STRATA_3D, 0);
         }
-        for (int p = 0; p < 2; ++p) {
+const int pc = pageCount();
+        for (int p = 0; p < pc; ++p) {
             const int px0 = 222 + p * 18;
             const int py0 = 322;
-            if (p == page_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
+            const char* lbl = (p == 0) ? "A" : (p == 1) ? "B" : "C";
+            if (p == page_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, lbl); }
             else rect(px0 + 1, py0 + 1, 11, 11);
-            addHit(px0, py0, 15, 15, H_PAGE, 0);
+            addHit(px0, py0, 15, 15, H_PAGE, p);
         }
     } else if (tab_ == 2) {
         if (mod == nullptr || !mod->supportsArp()) {
@@ -2155,7 +2304,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
                 else drawWidget(hw, x, y + 12, 108, 60, v, i);
                 text(x, y + 78, readout);
-                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
                 addHit(x, y + 12, 108, 60, H_PARAM, i);
             }
         }
@@ -2221,7 +2375,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 else { const int pct = static_cast<int>(std::lround((v - 0.5) * 200.0)); readout = (pct > 0 ? "+" + juce::String(pct) : juce::String(pct)) + "%"; }
             }
             text(x, y + 78, readout);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+            }
             addHit(x, y + 12, 108, 60, H_LFO, base + i);
         }
         for (int p = 0; p < 2; ++p) {
@@ -2258,7 +2417,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             text(x, y + 78, juce::String(disp, 2));
             const juce::String bd = lfoBadge(selectedChannel_, i);
             if (bd.isNotEmpty()) text(x + 70, y + 78, bd);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+            }
             addHit(x, y + 12, 108, 60, H_FX, i);
         }
     } else {
@@ -2327,7 +2491,12 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
             else drawWidget(hw, x, y + 12, 108, 60, v, base + i);
             text(x, y + 78, readout);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 50, y + 90, 12, 4);
+            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+            }
             addHit(x, y + 12, 108, 60, H_MASTER, base + i);
         }
         for (int p = 0; p < 2; ++p) {
@@ -2508,6 +2677,250 @@ void ExpanderEditor::writeDragToSession(int kind, int slot, float v) {
     }
 }
 
+float ExpanderEditor::getParamNorm(int kind, int slot) const {
+    const int ch = selectedChannel_;
+    if (kind == 1) {
+        if (tab_ == 2) {
+            float v = engine_.arpMirror(ch, slot);
+            if (v < 0.0f && slot >= 0 && slot < 8) v = static_cast<float>(session_.channelArp[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+            if (v < 0.0f) v = 0.0f;
+            return std::clamp(v, 0.0f, 1.0f);
+        }
+        float v = engine_.paramMirror(ch, slot);
+        if (v < 0.0f && slot >= 0 && slot < 16) v = static_cast<float>(session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        if (v < 0.0f) v = 0.5f;
+        return std::clamp(v, 0.0f, 1.0f);
+    } else if (kind == 2) {
+        float v = engine_.fxMirror(slot);
+        if (v < 0.0f) {
+            const int t = selectedTrack_;
+            switch (slot) {
+                case 0: v = session_.trackGain[static_cast<size_t>(t)] / 2.0f; break;
+                case 1: v = (session_.trackLow[static_cast<size_t>(t)] + 24.0f) / 48.0f; break;
+                case 2: v = (session_.trackMid[static_cast<size_t>(t)] + 24.0f) / 48.0f; break;
+                case 3: v = (session_.trackHigh[static_cast<size_t>(t)] + 24.0f) / 48.0f; break;
+                case 4: v = session_.trackDrive[static_cast<size_t>(t)]; break;
+                case 5: v = session_.trackSendDelay[static_cast<size_t>(t)]; break;
+                case 6: v = session_.trackSendReverb[static_cast<size_t>(t)]; break;
+                case 7: v = (session_.trackPan[static_cast<size_t>(t)] + 1.0f) / 2.0f; break;
+                default: v = 0.5f; break;
+            }
+        }
+        return std::clamp(v, 0.0f, 1.0f);
+    } else if (kind == 3) {
+        float v = engine_.masterMirror(slot);
+        if (v < 0.0f) {
+            const int i = slot % 8;
+            const bool page0 = (slot < 8);
+            if (page0) {
+                switch (i) {
+                    case 0: v = session_.delayDivision / 2.0f; break;
+                    case 1: v = session_.delayFeedback / 0.95f; break;
+                    case 2: v = session_.delayMix; break;
+                    case 3: v = session_.reverbSize; break;
+                    case 4: v = session_.reverbMix; break;
+                    case 5: v = session_.delayDamping; break;
+                    case 6: v = session_.reverbDecay; break;
+                    case 7: v = session_.reverbDamping; break;
+                    default: v = 0.5f; break;
+                }
+            } else {
+                switch (i) {
+                    case 0: v = engine_.masterScSource() / 32.0f; break;
+                    case 1: v = std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0); break;
+                    case 2: v = std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0); break;
+                    case 3: v = session_.masterScHpf / 2000.0f; break;
+                    case 4: v = session_.masterCompMix; break;
+                    case 5: v = (session_.masterThreshold + 40.0f) / 40.0f; break;
+                    case 6: v = (session_.masterRatio - 1.0f) / 19.0f; break;
+                    case 7: v = (session_.masterGain + 24.0f) / 48.0f; break;
+                    default: v = 0.5f; break;
+                }
+            }
+        }
+        return std::clamp(v, 0.0f, 1.0f);
+    } else if (kind == 4) {
+        float v = engine_.lfoMirror(ch, slot);
+        if (v < 0.0f && slot >= 0 && slot < 16) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        if (v < 0.0f) v = 0.0f;
+        return std::clamp(v, 0.0f, 1.0f);
+    } else if (kind == 5) {
+        float v = engine_.configMirror(ch, slot);
+        if (v < 0.0f && slot >= 0 && slot < 8) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        if (v < 0.0f) v = 0.5f;
+        return std::clamp(v, 0.0f, 1.0f);
+    }
+    return 0.5f;
+}
+
+void ExpanderEditor::applyParamNorm(int kind, int slot, float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    const int ch = selectedChannel_;
+    if (kind == 1) {
+        if (tab_ == 2) {
+            if (slot < 0 || slot >= 8) return;
+            engine_.setChannelArpParam(ch, slot, v);
+            engine_.setArpMirror(ch, slot, v);
+            session_.channelArp[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+        } else {
+            if (slot < 0 || slot >= 16) return;
+            engine_.setChannelParam(ch, slot, v);
+            engine_.setParamMirror(ch, slot, v);
+            session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+        }
+    } else if (kind == 2) {
+        if (slot < 0 || slot >= 8) return;
+        engine_.setFocusTrack(selectedTrack_);
+        engine_.setTrackFxParam(slot, v);
+        writeDragToSession(2, slot, v);
+    } else if (kind == 3) {
+        if (slot < 0 || slot >= 16) return;
+        engine_.setMasterFxParam(slot, v);
+        writeDragToSession(3, slot, v);
+    } else if (kind == 4) {
+        if (slot < 0 || slot >= 16) return;
+        engine_.setChannelLfoParam(ch, slot, v);
+        engine_.setLfoMirror(ch, slot, v);
+        session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+    } else if (kind == 5) {
+        if (slot < 0 || slot >= 8) return;
+        engine_.setChannelConfigParam(ch, slot, v);
+        engine_.setConfigMirror(ch, slot, v);
+        session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+    }
+}
+
+void ExpanderEditor::resetParamDefault(int kind, int slot) {
+    if (kind == 1) {
+        if (tab_ == 2) {
+            static const double arpDef[8] = {0.0, 0.0, 0.25, 0.0, 0.444, 0.0, 0.0, 0.4};
+            if (slot >= 0 && slot < 8) applyParamNorm(1, slot, static_cast<float>(arpDef[slot]));
+        } else {
+            const Module* m = engine_.module(selectedChannel_);
+            if (m && slot >= 0 && slot < m->numParams()) {
+                const ParamSpec& ps = m->params()[static_cast<size_t>(slot)];
+                applyParamNorm(1, slot, static_cast<float>(valueToNorm(ps, ps.def)));
+            }
+        }
+    } else if (kind == 2) {
+        static const float def[8] = {0.5f, 0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.5f};
+        if (slot >= 0 && slot < 8) applyParamNorm(2, slot, def[slot]);
+    } else if (kind == 3) {
+        static const float def0[8] = {0.5f, 0.368421f, 0.3f, 0.75f, 0.25f, 0.4f, 0.75f, 0.4f};
+        static const float def1[8] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.55f, 0.157895f, 0.5f};
+        if (slot >= 0 && slot < 16) {
+            const int i = slot % 8;
+            applyParamNorm(3, slot, (slot < 8) ? def0[i] : def1[i]);
+        }
+    } else if (kind == 4) {
+        static const double lfoDef[8] = {0.0, 0.0, 0.5, 3.0 / 7.0, 0.5, 0.0, 0.0, 0.5};
+        if (slot >= 0 && slot < 16) applyParamNorm(4, slot, static_cast<float>(lfoDef[slot % 8]));
+    } else if (kind == 5) {
+        const Module* m = engine_.module(selectedChannel_);
+        if (m && slot >= 0 && slot < m->numConfigParams()) {
+            const ParamSpec& ps = m->configParams()[static_cast<size_t>(slot)];
+            applyParamNorm(5, slot, static_cast<float>(valueToNorm(ps, ps.def)));
+        } else if (slot >= 0 && slot < 8) {
+            applyParamNorm(5, slot, 0.5f);
+        }
+    }
+}
+
+int ExpanderEditor::discreteChoiceCount(int kind, int slot) const {
+    if (kind == 1) {
+        if (tab_ == 2) {
+            if (slot == 0) return 3;
+            if (slot == 1) return 6;
+            if (slot == 2) return 8;
+            if (slot == 3) return 4;
+            if (slot == 6) return 3;
+            return 0;
+        }
+        const Module* m = engine_.module(selectedChannel_);
+        if (!m || slot < 0 || slot >= m->numParams()) return 0;
+        const ParamSpec& ps = m->params()[static_cast<size_t>(slot)];
+        int dc = m->dynamicChoiceCount(slot);
+        if (dc > 0) return dc;
+        if (ps.hint == WidgetHint::Choice) {
+            return ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+        }
+        return 0;
+    } else if (kind == 2) {
+        return 0;
+    } else if (kind == 3) {
+        if (slot == 0) return 12;
+        if (slot == 8) return 33;
+        return 0;
+    } else if (kind == 4) {
+        const int i = slot % 8;
+        if (i == 0) return 25;
+        if (i == 1) return 7;
+        if (i == 3) return 8;
+        if (i == 6) return 4;
+        return 0;
+    } else if (kind == 5) {
+        const Module* m = engine_.module(selectedChannel_);
+        if (!m || slot < 0 || slot >= m->numConfigParams()) return 0;
+        const ParamSpec& ps = m->configParams()[static_cast<size_t>(slot)];
+        if (ps.hint == WidgetHint::Choice) return ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+        return 0;
+    }
+    return 0;
+}
+
+void ExpanderEditor::gridDims(int& outCols, int& outRows) const {
+    const int n = session_.profile.activeChannels;
+    if (tab_ == 0) { outCols = 4; outRows = (n + 3) / 4; return; }
+    if (tab_ == 1 && page_ == 0) {
+        const Module* m = engine_.module(selectedChannel_);
+        if (m != nullptr && std::string(m->id()) == "strata") { outCols = 2; outRows = 4; return; }
+    }
+    outCols = 4; outRows = 2;
+}
+
+void ExpanderEditor::focusedSlot(int& outKind, int& outAbsSlot) const {
+    if (tab_ == 0) { outKind = 0; outAbsSlot = tracksFocus_; return; }
+    if (tab_ == 1) {
+        if (page_ == 2) { outKind = 5; outAbsSlot = gridRow_ * 4 + gridCol_; return; }
+        const Module* m = engine_.module(selectedChannel_);
+        const bool strataA = (page_ == 0 && m != nullptr && std::string(m->id()) == "strata");
+        if (strataA) {
+            outKind = 1; outAbsSlot = gridRow_ * 2 + gridCol_; return;
+        }
+        outKind = 1; outAbsSlot = page_ * 8 + gridRow_ * 4 + gridCol_; return;
+    }
+    if (tab_ == 2) { outKind = 1; outAbsSlot = gridRow_ * 4 + gridCol_; return; }
+    if (tab_ == 3) { outKind = 4; outAbsSlot = lfoPage_ * 8 + gridRow_ * 4 + gridCol_; return; }
+    if (tab_ == 4) { outKind = 2; outAbsSlot = gridRow_ * 4 + gridCol_; return; }
+    if (tab_ == 5) { outKind = 3; outAbsSlot = masterPage_ * 8 + gridRow_ * 4 + gridCol_; return; }
+    outKind = 0; outAbsSlot = 0;
+}
+
+void ExpanderEditor::focusedRect(int& ax, int& ay, int& aw, int& ah) const {
+    if (tab_ == 0) {
+        const int tw = 114, th = 60, gx = 6, gy = 40;
+        int col = gridCol_, row = gridRow_;
+        // tracksFocus_ is absolute index; convert?
+        int idx = tracksFocus_;
+        col = idx % 4; row = idx / 4;
+        ax = gx + col * (tw + 3); ay = gy + row * (th + 3); aw = tw; ah = th; return;
+    }
+    if (tab_ == 1) {
+        const Module* m = engine_.module(selectedChannel_);
+        const bool strataA = (page_ == 0 && m != nullptr && std::string(m->id()) == "strata");
+        if (strataA) {
+            int i = gridRow_ * 2 + gridCol_;
+            int cx = 6 + (i % 2) * 116;
+            int cy = 40 + (i / 2) * 66;
+            ax = cx; ay = cy + 10; aw = 110; ah = 32; return;
+        }
+    }
+    int col = gridCol_, row = gridRow_;
+    int x = 6 + col * 118;
+    int y = 40 + row * 126;
+    ax = x; ay = y + 12; aw = 108; ah = 60;
+}
+
 void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
     grabKeyboardFocus();
     handleMouseDown(vx(e.x), vy(e.y));
@@ -2622,10 +3035,11 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                 session_.channelParam[selectedChannel_][1] = u;
                 repaint(); return;
             }
-            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO) {
+            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
                 const int ptab = (h.action == H_PARAM) ? (tab_ == 2 ? 1 : 0)
                               : (h.action == H_LFO) ? 2
-                              : (h.action == H_MASTER) ? 3 : -1;
+                              : (h.action == H_MASTER) ? 3
+                              : (h.action == H_CFG) ? 5 : -1;
                 if (ptab >= 0) {
                     const int pslot = h.arg;  // absolute slot
                     if (tryOpenChoicePopup(ptab, pslot, h.x, h.y, h.w, h.h)) return;  // opened, don't scrub
@@ -2636,29 +3050,15 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                         !m->isParamSlotActive(h.arg, currentMachineChoice()))
                         return;  // inactive MD slot: ignore clicks
                 }
-                dragParam_ = h.arg;
-                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : 4;
-                const float v = std::clamp(static_cast<float>(x - h.x) / h.w, 0.0f, 1.0f);
-                if (dragKind_ == 4) {
-                    engine_.setChannelLfoParam(selectedChannel_, h.arg, v);
-                    session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(h.arg)] = v;
-                } else if (dragKind_ == 1) {
-                    if (tab_ == 2) {
-                        engine_.setChannelArpParam(selectedChannel_, h.arg, v);  // ARP tab (arg 0..7)
-                    } else {
-                        const int idx = h.arg;  // SYNTH hit already stores the absolute 0..15 index
-                        engine_.setChannelParam(selectedChannel_, idx, v);
-                        engine_.setParamMirror(selectedChannel_, idx, v);
-                        if (idx >= 0 && idx < 16)
-                            session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)] = v;
-                    }
-                } else if (dragKind_ == 2) {
-                    engine_.setFocusTrack(selectedTrack_);
-                    engine_.setTrackFxParam(h.arg, v);
-                } else {
-                    engine_.setMasterFxParam(h.arg, v);
+                if (h.action == H_CFG) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m == nullptr || h.arg < 0 || h.arg >= m->numConfigParams()) return;
                 }
-                writeDragToSession(dragKind_, h.arg, v);
+                dragParam_ = h.arg;
+                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                dragStartX_ = x; dragStartY_ = y; dragLastX_ = x; dragLastY_ = y;
+                dragVal_ = getParamNorm(dragKind_, dragParam_);
+                dragMoved_ = false;
                 repaint();
                 return;
             }
@@ -2706,45 +3106,98 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
     if (modalOpen) return;
     if (dragParam_ < 0) return;
-    float baseX = 4.0f + (dragParam_ % 4) * 79.0f;
-    float span = 72.0f;
-    const Module* mm = engine_.module(selectedChannel_);
-    if (mm != nullptr && std::string(mm->id()) == "strata" && tab_ == 1 && page_ == 0) {
-        const int col = dragParam_ % 2;
-        baseX = 6.0f + col * 116.0f;
-        span = 110.0f;
-    }
-    const float v = std::clamp(static_cast<float>(x - baseX) / span, 0.0f, 1.0f);
-    if (dragKind_ == 1 && (tab_ == 1 || tab_ == 2)) {
-        if (tab_ == 1) {
-            const Module* m = engine_.module(selectedChannel_);
-            if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
-                !m->isParamSlotActive(dragParam_, currentMachineChoice()))
-                return;  // inactive MD slot
-        }
-        if (tab_ == 2) {
-            engine_.setChannelArpParam(selectedChannel_, dragParam_, v);
-        } else {
-            const int idx = dragParam_;  // absolute 0..15 (hit stored absolute index)
-            engine_.setChannelParam(selectedChannel_, idx, v);
-            engine_.setParamMirror(selectedChannel_, idx, v);
-            if (idx >= 0 && idx < 16)
-                session_.channelParam[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(idx)] = v;
-        }
-    } else if (dragKind_ == 2) {
-        engine_.setFocusTrack(selectedTrack_);
-        engine_.setTrackFxParam(dragParam_, v);
-    } else if (dragKind_ == 3) {
-        engine_.setMasterFxParam(dragParam_, v);
-    } else if (dragKind_ == 4) {
-        engine_.setChannelLfoParam(selectedChannel_, dragParam_, v);
-        session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(dragParam_)] = v;
-    }
-    writeDragToSession(dragKind_, dragParam_, v);
+    if (std::abs(x - dragStartX_) > 2 || std::abs(y - dragStartY_) > 2) dragMoved_ = true;
+    float sens = e.mods.isShiftDown() ? 480.0f : 140.0f;
+    float delta = (float(dragLastY_ - y) + 0.5f * float(x - dragLastX_)) / sens;
+    dragVal_ = std::clamp(dragVal_ + delta, 0.0f, 1.0f);
+    dragLastX_ = x; dragLastY_ = y;
+    applyParamNorm(dragKind_, dragParam_, dragVal_);
     repaint();
 }
 
-void ExpanderEditor::mouseUp(const juce::MouseEvent& e) { (void)e; dragParam_ = -1; dragKind_ = 0; draggingPalSlider_ = -1; draggingStrata3D_ = false; }
+void ExpanderEditor::mouseUp(const juce::MouseEvent& e) {
+    (void)e;
+    if (!dragMoved_ && dragParam_ >= 0) {
+        const int N = discreteChoiceCount(dragKind_, dragParam_);
+        if (N > 0 && N <= 4) {
+            float cur = getParamNorm(dragKind_, dragParam_);
+            int ci = (N <= 1) ? 0 : std::clamp(static_cast<int>(std::floor(std::clamp(cur,0.0f,0.999999f) * N)), 0, N-1);
+            ci = (ci + 1) % N;
+            float nv = (N <= 1) ? 0.0f : (ci + 0.5f) / N;
+            // But for discrete params with specific mapping (ARP etc) value mapping same bins.
+            applyParamNorm(dragKind_, dragParam_, nv);
+        }
+    }
+    dragParam_ = -1; dragKind_ = 0; draggingPalSlider_ = -1; draggingStrata3D_ = false;
+    dragMoved_ = false;
+}
+
+void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
+    const int x = vx(e.x), y = vy(e.y);
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    if (modalOpen) return;
+    for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
+        const Hit& h = *it;
+        if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
+                const int kind = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                const int slot = h.arg;
+                if (h.action == H_PARAM && tab_ == 1) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
+                        !m->isParamSlotActive(slot, currentMachineChoice())) return;
+                }
+                if (h.action == H_CFG) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m == nullptr || slot < 0 || slot >= m->numConfigParams()) return;
+                }
+                if (discreteChoiceCount(kind, slot) > 4) return;  // >4 popup: don't reset
+                resetParamDefault(kind, slot);
+                repaint();
+            }
+            return;
+        }
+    }
+}
+
+void ExpanderEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    const int x = vx(e.x), y = vy(e.y);
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    if (modalOpen) return;
+    for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
+        const Hit& h = *it;
+        if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
+                const int kind = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                const int slot = h.arg;
+                if (h.action == H_PARAM && tab_ == 1) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
+                        !m->isParamSlotActive(slot, currentMachineChoice())) return;
+                }
+                if (h.action == H_CFG) {
+                    const Module* m = engine_.module(selectedChannel_);
+                    if (m == nullptr || slot < 0 || slot >= m->numConfigParams()) return;
+                }
+                const int N = discreteChoiceCount(kind, slot);
+                if (N > 0) {
+                    float cur = getParamNorm(kind, slot);
+                    int ci = std::clamp(static_cast<int>(std::floor(std::clamp(cur, 0.0f, 0.999999f) * N)), 0, N - 1);
+                    int step = (wheel.deltaY > 0.0f) ? 1 : -1;
+                    ci = std::clamp(ci + step, 0, N - 1);
+                    float nv = (N <= 1) ? 0.0f : (ci + 0.5f) / N;
+                    applyParamNorm(kind, slot, nv);
+                } else {
+                    float cur = getParamNorm(kind, slot);
+                    float nudge = (wheel.deltaY > 0.0f ? 1.0f : -1.0f) * (e.mods.isShiftDown() ? 0.0025f : 0.015f);
+                    applyParamNorm(kind, slot, std::clamp(cur + nudge, 0.0f, 1.0f));
+                }
+                repaint();
+            }
+            return;
+        }
+    }
+}
 
 void ExpanderEditor::mouseMove(const juce::MouseEvent& e) {
     if (!choicePopup_.open) return;

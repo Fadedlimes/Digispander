@@ -52,10 +52,16 @@ void ExpanderApp::applySession() {
                                        session_.channelArp[static_cast<size_t>(c)]
                                            [static_cast<size_t>(i)]);
         }
-        for (int i = 0; i < 16; ++i) {
+for (int i = 0; i < 16; ++i) {
             engine_.setChannelLfoParam(c, i,
-                                       session_.channelLfo[static_cast<size_t>(c)]
-                                           [static_cast<size_t>(i)]);
+                                    session_.channelLfo[static_cast<size_t>(c)]
+                                        [static_cast<size_t>(i)]);
+        }
+        for (int i = 0; i < 8; ++i) {
+            engine_.setChannelConfigParam(c, i,
+                                         session_.channelConfigParam[static_cast<size_t>(c)]
+                                             [static_cast<size_t>(i)]);
+            engine_.setConfigMirror(c, i, static_cast<float>(session_.channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)]));
         }
         for (int i = 0; i < 16; ++i) {
             const int cc = session_.customCcMap[static_cast<size_t>(c)][static_cast<size_t>(i)];
