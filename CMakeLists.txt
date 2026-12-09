@@ -328,3 +328,16 @@ target_link_libraries(expander_juce_test PRIVATE
 )
 
 add_test(NAME expander_juce_test COMMAND expander_juce_test)
+
+# ---- Windows stack reserve -------------------------------------------------
+# MSVC gives each disjoint scoped local in the large juce_engine_test main()
+# its own stack slot (11 AudioEngine objects at ~64KB apiece, plus Session
+# and ExpanderEditor locals), so that frame approaches/exceeds the default
+# 1MB stack reserve and faults before producing output on windows-latest
+# (expander_juce_test SEGFAULT, while Linux/macOS pass with 8MB mains).
+# Reserve 8MB for the MSVC executables, matching Linux/macOS.
+if(MSVC)
+    foreach(_tgt Expander expander_tests expander_juce_test)
+        target_link_options(${_tgt} PRIVATE /STACK:8388608)
+    endforeach()
+endif()
