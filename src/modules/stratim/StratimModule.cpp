@@ -31,14 +31,14 @@ StratimModule::StratimModule() {
     specs_[10] = {"SUS", 26, 0.0, 1.0, 0.85, false, WidgetHint::Envelope, nullptr, 0};
     specs_[11] = {"REL", 27, 0.005, 4.0, 0.18, false, WidgetHint::Envelope, nullptr, 0};
     specs_[12] = {"F.ATK", 28, 0.0005, 3.0, 0.001, false, WidgetHint::Envelope, nullptr, 0};
-    specs_[13] = {"F.DEC", 29, 0.005, 4.0, 0.35, false, WidgetHint::Envelope, nullptr, 0};
+    specs_[13] = {"F.D/R", 29, 0.005, 4.0, 0.35, false, WidgetHint::Envelope, nullptr, 0};
     specs_[14] = {"F.SUS", 30, 0.0, 1.0, 0.15, false, WidgetHint::Envelope, nullptr, 0};
     specs_[15] = {"VOL", 31, -60.0, 0.0, -3.0, false, WidgetHint::Level, nullptr, 0};
     // CFG
     static const char* const kGlideTyp[6] = {"EXP","LIN-TIM","LIN-RAT","LEG-EXP","LEG-LT","LEG-LR"};
     static const char* const kPrio[3] = {"LAST","LOW","HIGH"};
     static const char* const kTrig[4] = {"RTRG+0","RETRIG","LEG+0","LEGATO"};
-    cfgSpecs_[0] = {"F.REL", -1, 0.005, 4.0, 0.25, false, WidgetHint::Envelope, nullptr, 0};
+    cfgSpecs_[0] = {"F.REL OFS", -1, -1.0, 1.0, 0.0, true, WidgetHint::Bipolar, nullptr, 0};
     cfgSpecs_[1] = {"GLIDE", -1, 0.0, 1.0, 0.0, false, WidgetHint::Dial, nullptr, 0};
     cfgSpecs_[2] = {"GLIDE TYP", -1, 0.0, 5.0, 0.0, false, WidgetHint::Choice, kGlideTyp, 6};
     cfgSpecs_[3] = {"PRIORITY", -1, 0.0, 2.0, 0.0, false, WidgetHint::Choice, kPrio, 3};
@@ -271,7 +271,10 @@ void StratimModule::process(const MidiEvent* evts, int n, const float* /*inL*/, 
     double fDec = normToValue(specs_[13], norm_[13]);
     double fSus = norm_[14];
     double volDb = normToValue(specs_[15], norm_[15]);
-    double fRel = normToValue(cfgSpecs_[0], cnorm_[0]);
+    // F.D/R (slot 13) drives both filter decay and release; F.REL OFS (CFG 0)
+    // offsets release only, as a x4^ofs multiplier (0.0 -> identical times).
+    const double relOfs = normToValue(cfgSpecs_[0], cnorm_[0]);
+    double fRel = clampd(fDec * std::pow(4.0, relOfs), 0.005, 8.0);
     double keyTrack = cnorm_[5];
     double fltVelAmt = cnorm_[6];
     double ampVelAmt = cnorm_[7];

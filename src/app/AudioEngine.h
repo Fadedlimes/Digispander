@@ -75,6 +75,7 @@ public:
     bool lfoCcLock() const { return lfoCcLock_.load(std::memory_order_relaxed); }
     uint32_t lfoLockBlockedSeq() const { return lfoLockBlockedSeq_.load(std::memory_order_relaxed); }
     int lfoCcSlot() const { return lfoCcSlot_.load(std::memory_order_relaxed); }
+    int lfoCcChannel() const { return lfoCcChannel_.load(std::memory_order_relaxed); }
     uint32_t lfoCcSeq() const { return lfoCcSeq_.load(std::memory_order_relaxed); }
     int lfoTargetDest(int ch, int lfoIdx) const;
     float lfoDepth(int ch, int lfoIdx) const;
@@ -203,6 +204,16 @@ private:
     std::array<Channel, kNumChannels> channels_;
     std::array<TrackFx, kNumTracks> tracks_;
     Delay delay_;
+    // Session/internal delay tempo; restored when the external MIDI clock
+    // goes inactive so the delay never sticks on a stale external BPM.
+    double internalDelayBpm_ = 120.0;
+    bool delayClockWasActive_ = false;
+    // Panic-CC burst guard (audio thread only, plain doubles): param CCs are
+    // suppressed for 150 ms after a panic CC on their channel, and globally
+    // for 150 ms after a Digitakt double-Stop (two 0xFC within 500 ms).
+    double panicGuardUntil_[kNumChannels] = {};
+    double globalPanicGuardUntil_ = 0.0;
+    uint32_t lastDoubleStopSeqSeen_ = 0;
     Reverb reverb_;
     Compressor master_;
     double masterGain_ = 1.0;
@@ -254,6 +265,7 @@ private:
     std::atomic<bool> ccPickup_{false};
     std::atomic<uint32_t> pickupBlockedSeq_{0};
     std::array<std::array<bool, 16>, kNumChannels> paramLatched_{};
+    std::array<std::array<bool, 16>, kNumChannels> lfoLatched_{};
     std::array<std::array<bool, 8>, kNumChannels> arpLatched_{};
     std::array<std::array<bool, 8>, kNumTracks> trackLatched_{};
     std::array<bool, 16> masterLatched_{};
@@ -273,6 +285,7 @@ private:
     std::atomic<bool> lfoCcLock_{false};
     std::atomic<uint32_t> lfoLockBlockedSeq_{0};
     std::atomic<int> lfoCcSlot_{-1};
+    std::atomic<int> lfoCcChannel_{-1};
     std::atomic<uint32_t> lfoCcSeq_{0};
     float baseParam_[kNumChannels][16]{};
     float baseTrack_[kNumTracks][8]{};

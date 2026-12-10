@@ -821,6 +821,9 @@ TEST(all_modules_lr_balanced) {
                 if (std::string(p.name).find("CUTOFF") != std::string::npos || p.name == std::string("Cutoff"))
                     m->setParam(i, cut);
             }
+            // pd's CZ WIDTH defaults to 0.35 (intentional stereo line panning);
+            // center it here so this balance check measures the mono path.
+            if (std::string(id) == "pd") m->setParam(14, 0.0);  // WIDTH
             MidiEvent e{}; e.type = MidiEvent::NoteOn; e.channel = 0; e.a = 57; e.b = 100;
             std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
             std::vector<float> in(static_cast<size_t>(frames), 0.0f);

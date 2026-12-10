@@ -250,6 +250,10 @@ add_executable(expander_tests
     tests/test_session_defaults.cpp
     tests/test_cc_isolation.cpp
     tests/test_lfo.cpp
+    tests/test_clock_panic.cpp
+    tests/test_batch2.cpp
+    tests/test_batch3.cpp
+    tests/test_lfo_guard.cpp
     tests/test_calibration.cpp
     tests/test_md_dsp.cpp
     src/ui/PixelVisualizer.cpp
@@ -326,6 +330,12 @@ target_link_libraries(expander_juce_test PRIVATE
     juce::juce_core
     juce::juce_data_structures
 )
+
+# JACK backend headroom test (Linux): exercises JackAudioIO::start() sizing.
+if(UNIX AND NOT APPLE)
+    target_sources(expander_juce_test PRIVATE src/app/JackAudioIO.cpp)
+    target_link_libraries(expander_juce_test PRIVATE PkgConfig::JACK)
+endif()
 
 add_test(NAME expander_juce_test COMMAND expander_juce_test)
 

@@ -61,7 +61,7 @@ private:
     double aEnv_ = 0.0;
     int fStage_ = 0; // 0 idle,1 attack,2 decay,3 sustain,4 release
     int aStage_ = 0;
-    double fAtk_ = 0.001, fDec_ = 0.35, fSus_ = 0.15, fRel_ = 0.25;
+    double fAtk_ = 0.001, fDec_ = 0.35, fSus_ = 0.15, fRel_ = 0.35;
     double aAtk_ = 0.002, aDec_ = 0.45, aSus_ = 0.85, aRel_ = 0.18;
 
     // smoothing

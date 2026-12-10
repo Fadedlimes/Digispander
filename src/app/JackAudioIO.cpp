@@ -105,8 +105,14 @@ bool JackAudioIO::start(AudioEngine& engine, MidiRingBuffer& midi, const AudioCo
         outPorts_.push_back(p);
     }
 
-    engine.prepare(sr_, block_);
+    // Prepare with headroom: PipeWire/JACK quanta are dynamic and can grow
+    // well past the buffer size reported at client-open time (e.g. a 1024
+    // open followed by 2048-frame callbacks, which previously made
+    // AudioEngine::render() discard every block - and every MIDI event in it).
+    preparedMaxBlock_ = std::max(block_, 8192);
+    engine.prepare(sr_, preparedMaxBlock_);
     engine.setProfile(detected_);
+    events_.reserve(4096);  // no allocation on the audio thread afterwards
 
     if (jack_activate(client_) != 0) {
         std::fprintf(stderr, "[expander] failed to activate JACK client\n");
@@ -118,8 +124,8 @@ bool JackAudioIO::start(AudioEngine& engine, MidiRingBuffer& midi, const AudioCo
         connectPorts();
     }
 
-    std::fprintf(stderr, "[expander] JACK active: %g Hz, block %d, mode %s, %d track inputs\n",
-                 sr_, block_, detected_.label(), nIn);
+    std::fprintf(stderr, "[expander] JACK active: %g Hz, block %d (prepared %d), mode %s, %d track inputs\n",
+                 sr_, block_, preparedMaxBlock_, detected_.label(), nIn);
     return true;
 }
 
@@ -257,6 +263,8 @@ int JackAudioIO::process(jack_nframes_t nframes) {
     if (engine_ == nullptr) {
         return 0;
     }
+    const int total = static_cast<int>(nframes);
+    if (total <= 0) return 0;
 
     float* in[64] = {};
     for (size_t i = 0; i < inPorts_.size() && i < 64; ++i) {
@@ -269,19 +277,68 @@ int JackAudioIO::process(jack_nframes_t nframes) {
     float* usbR = static_cast<float*>(jack_port_get_buffer(outPorts_[3], nframes));
 
     events_.clear();
-    MidiEvent tmp[512];
-    int got = midi_->pop(tmp, 512);
-    for (int i = 0; i < got; ++i) {
-        events_.push_back(tmp[i]);
-    }
-    // Drain any remaining events so fast CC sweeps never queue up.
-    while (got == 512) {
-        got = midi_->pop(tmp, 512);
-        for (int i = 0; i < got; ++i) events_.push_back(tmp[i]);
+    if (midi_ != nullptr) {
+        MidiEvent tmp[512];
+        int got = midi_->pop(tmp, 512);
+        for (int i = 0; i < got; ++i) {
+            events_.push_back(tmp[i]);
+        }
+        // Drain any remaining events so fast CC sweeps never queue up.
+        while (got == 512) {
+            got = midi_->pop(tmp, 512);
+            for (int i = 0; i < got; ++i) events_.push_back(tmp[i]);
+        }
     }
 
-    engine_->render(in, events_.data(), static_cast<int>(events_.size()),
-                    localL, localR, usbL, usbR, static_cast<int>(nframes));
+    // RT-safe sub-chunking (stack only, never prepare() here): if a future
+    // PipeWire quantum ever exceeds preparedMaxBlock_, render in slices of
+    // at most preparedMaxBlock_ frames so AudioEngine::render() never sees
+    // an oversized block. MIDI events are delivered on the slice matching
+    // their sampleOffset (rebased to the slice; clamped into range so no
+    // event is ever dropped). Overflow beyond 512 events in one slice is
+    // deferred to the next slice (still never dropped at realistic rates).
+    const int chunkMax = preparedMaxBlock_ > 0 ? preparedMaxBlock_ : 8192;
+    MidiEvent sliceEv[512];
+    MidiEvent deferred[512];
+    int deferredN = 0;
+    for (int pos = 0; pos < total;) {
+        const int segLen = std::min(chunkMax, total - pos);
+        int cnt = 0;
+        int keepFrom = 0;
+        while (keepFrom < deferredN && cnt < 512) {
+            MidiEvent dEv = deferred[keepFrom++];
+            dEv.sampleOffset = std::max(0, dEv.sampleOffset - pos);
+            sliceEv[cnt++] = dEv;
+        }
+        if (keepFrom > 0) {
+            for (int d = keepFrom; d < deferredN; ++d) deferred[d - keepFrom] = deferred[d];
+            deferredN -= keepFrom;
+        }
+        for (const auto& e : events_) {
+            int dest = e.sampleOffset;
+            if (dest < 0) dest = 0;
+            if (dest >= total) dest = total - 1;
+            if (dest < pos || dest >= pos + segLen) continue;
+            MidiEvent copy = e;
+            copy.sampleOffset = dest - pos;
+            if (cnt < 512) {
+                sliceEv[cnt++] = copy;
+            } else if (deferredN < 512) {
+                copy.sampleOffset = dest;  // absolute; rebased when drained
+                deferred[deferredN++] = copy;
+            }
+        }
+        float* adjIn[64] = {};
+        for (size_t i = 0; i < inPorts_.size() && i < 64; ++i)
+            adjIn[i] = in[i] != nullptr ? in[i] + pos : nullptr;
+        engine_->render(adjIn, sliceEv, cnt,
+                        localL != nullptr ? localL + pos : nullptr,
+                        localR != nullptr ? localR + pos : nullptr,
+                        usbL != nullptr ? usbL + pos : nullptr,
+                        usbR != nullptr ? usbR + pos : nullptr,
+                        segLen);
+        pos += segLen;
+    }
     return 0;
 }
 

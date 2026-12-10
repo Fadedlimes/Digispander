@@ -80,7 +80,8 @@ double SuperWaveModule::polyblep(double t, double dt) const {
 double SuperWaveModule::oscSample(double phase, double inc, double wave, double shape) const {
     (void)shape;
     const double saw = 2.0 * phase - 1.0 - polyblep(phase, inc);
-    const double sqr = ((phase < 0.5) ? 1.0 : -1.0) + polyblep(phase, inc);
+    const double sqr = ((phase < 0.5) ? 1.0 : -1.0) + polyblep(phase, inc) -
+                       polyblep(std::fmod(phase + 0.5, 1.0), inc);
     const double tri = (phase < 0.5) ? (4.0 * phase - 1.0) : (3.0 - 4.0 * phase);
     if (wave < 1.0) return saw * (1.0 - wave) + sqr * wave;
     return sqr * (1.0 - (wave - 1.0)) + tri * (wave - 1.0);
@@ -107,7 +108,7 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
     const double cutoff = 20.0 * std::pow(900.0, norm_[4]);
     const double reso = normToValue(specs_[5], norm_[5]);
     const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
-    const double envAmt = norm_[6] * 0.01;
+    const double envAmt = norm_[6];  // ENVMOD 0..1 (scales filter env in octaves)
     const double drift = norm_[7];
     const double atk = normToValue(specs_[8], norm_[8]);
     const double dec = normToValue(specs_[9], norm_[9]);
@@ -161,11 +162,11 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
         for (auto& v : voices_) {
             const bool gate = v.active;
             v.amp = adsr(v.amp, atk, dec, sus, rel, gate, dt);
-            v.flt = adsr(v.flt, atk, dec, envAmt, rel, gate, dt);
+            v.flt = adsr(v.flt, atk, dec, sus, rel, gate, dt);
             if (!gate && v.amp < 1e-4) { v.amp = 0.0; v.flt = 0.0; continue; }
             v.driftPhase += dt;
             if (v.driftPhase >= 1.0) v.driftPhase -= 1.0;
-            const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * 4.0), 20.0, 0.42 * sr_);
+            const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * envAmt * 4.0), 20.0, 0.42 * sr_);
             v.cut += (targetF - v.cut) * (1.0 - std::exp(-dt / 0.020));
             v.lp.setLowpass(sr_, v.cut, v.res);
 

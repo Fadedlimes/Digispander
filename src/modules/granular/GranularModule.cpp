@@ -56,7 +56,9 @@ void GranularModule::prepare(double sampleRate, int maxBlock) {
     frozenR_.assign(static_cast<size_t>(N), 0.0f);
     write_ = 0; spawnAccum_ = 0.0; spawnPhase_ = 1.0; spawnCount_ = 0;
     for (auto& g : grains_) g.active = false;
-    lpL_.setLowpass(sr_, 10000.0, 1.0); lpR_.setLowpass(sr_, 10000.0, 1.0);
+    cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[6]), 20.0, 0.42 * sr_);
+    resSmooth_ = std::clamp(normToValue(specs_[7], norm_[7]), 0.5, 8.5);
+    lpL_.setLowpass(sr_, cutSmooth_, resSmooth_); lpR_.setLowpass(sr_, cutSmooth_, resSmooth_);
     lpL_.reset(); lpR_.reset();
 }
 
@@ -161,8 +163,10 @@ void GranularModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts
 
     // THRU: continuous spawn handled per-sample below
 
-    lpL_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 8.5));
-    lpR_.setLowpass(sr_, std::clamp(cutoff, 20.0, 0.42*sr_), std::clamp(reso, 0.5, 8.5));
+    // Cutoff/reso targets are smoothed per-sample in the loop below (~18 ms).
+    const double cutTarget = std::clamp(cutoff, 20.0, 0.42 * sr_);
+    const double resTarget = std::clamp(reso, 0.5, 8.5);
+    const double kSmooth = 1.0 - std::exp(-dt / 0.018);
 
     const double atk = normToValue(specs_[8], norm_[8]);
     const double dec = normToValue(specs_[9], norm_[9]);
@@ -214,6 +218,10 @@ void GranularModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts
             g.age += 1.0;
             if (g.age >= g.len) g.active = false;
         }
+        cutSmooth_ += (cutTarget - cutSmooth_) * kSmooth;
+        resSmooth_ += (resTarget - resSmooth_) * kSmooth;
+        lpL_.setLowpass(sr_, cutSmooth_, resSmooth_);
+        lpR_.setLowpass(sr_, cutSmooth_, resSmooth_);
         l = lpL_.process(l * gain) * vol;
         r = lpR_.process(r * gain) * vol;
         L[i] = static_cast<float>(l);
@@ -234,6 +242,9 @@ void GranularModule::reset() {
     std::fill(ringL_.begin(), ringL_.end(), 0.0f);
     std::fill(ringR_.begin(), ringR_.end(), 0.0f);
     write_ = 0; spawnAccum_ = 0.0; spawnCount_ = 0; frozen_ = false;
+    cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[6]), 20.0, 0.42 * sr_);
+    resSmooth_ = std::clamp(normToValue(specs_[7], norm_[7]), 0.5, 8.5);
+    lpL_.setLowpass(sr_, cutSmooth_, resSmooth_); lpR_.setLowpass(sr_, cutSmooth_, resSmooth_);
     lpL_.reset(); lpR_.reset();
 }
 

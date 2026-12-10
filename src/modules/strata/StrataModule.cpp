@@ -22,7 +22,7 @@ StrataModule::StrataModule() {
     specs_[9] = {"DEC", 79, 0.01, 4.0, 0.6, false, WidgetHint::Envelope, nullptr, 0};
     specs_[10]= {"SUS", 80, 0.0, 1.0, 0.75, false, WidgetHint::Envelope, nullptr, 0};
     specs_[11]= {"REL", 81, 0.005, 5.0, 0.35, false, WidgetHint::Envelope, nullptr, 0};
-    specs_[12]= {"CUTOFF", 82, 40.0, 20000.0, 18000.0, false, WidgetHint::Filter, nullptr, 0};
+    specs_[12]= {"CUTOFF", 82, 20.0, 18000.0, 18000.0, false, WidgetHint::Filter, nullptr, 0};
     specs_[13]= {"RESO", 83, 0.5, 8.5, 0.7, false, WidgetHint::Filter, nullptr, 0};
     specs_[14]= {"ENVMOD", 84, -1.0, 1.0, 0.2, true, WidgetHint::Bipolar, nullptr, 0};
     specs_[15]= {"VOL", 85, -60.0, 0.0, -3.0, false, WidgetHint::Level, nullptr, 0};
@@ -31,10 +31,10 @@ StrataModule::StrataModule() {
     float vol = (float)normToValue(specs_[15], norm_[15]);
     volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
     volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
 }
@@ -47,10 +47,10 @@ void StrataModule::prepare(double sampleRate, int maxBlock) {
     float vol = (float)normToValue(specs_[15], norm_[15]);
     volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
     volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
     atk_ = (float)normToValue(specs_[8], norm_[8]);
@@ -74,10 +74,10 @@ void StrataModule::reset() {
     float vol = (float)normToValue(specs_[15], norm_[15]);
     volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
     volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
-    cutoffSmooth_ = (float)normToValue(specs_[12], norm_[12]);
+    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
 }
@@ -142,7 +142,7 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     float rel = (float)normToValue(specs_[11], norm_[11]);
     float vol = (float)normToValue(specs_[15], norm_[15]);
     float volTarget = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
-    float cutoffBase = (float)normToValue(specs_[12], norm_[12]);
+    float cutoffBase = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     float reso = (float)normToValue(specs_[13], norm_[13]);
     float envMod = (float)normToValue(specs_[14], norm_[14]);
     float atkStep = 1.0f / (std::max(0.001f,atk)*(float)sr_);

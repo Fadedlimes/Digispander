@@ -28,6 +28,9 @@ AudioEngine::AudioEngine() {
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& p : masterMirror_) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& c : ccMap_) c.fill(-1);
+    // A double-stop recorded before this engine existed must not trip the
+    // burst guard on its first block; only transitions seen from now on count.
+    lastDoubleStopSeqSeen_ = g_midiClock.doubleStopSeq.load(std::memory_order_relaxed);
 }
 
 AudioEngine::~AudioEngine() = default;
@@ -194,7 +197,10 @@ void AudioEngine::setTrackSendReverb(int track, double s) {
     tracks_[static_cast<size_t>(track)].sendReverb = s;
 }
 
-void AudioEngine::setDelayTempo(double bpm) { delay_.setTempo(bpm); }
+void AudioEngine::setDelayTempo(double bpm) {
+    internalDelayBpm_ = std::clamp(bpm, 20.0, 400.0);
+    delay_.setTempo(internalDelayBpm_);
+}
 void AudioEngine::setDelayDivision(double d) { delay_.setDivision(d); }
 void AudioEngine::setDelayFeedback(double f) { delay_.setFeedback(f); }
 void AudioEngine::setDelayMix(double m) { delay_.setMix(m); }
@@ -323,6 +329,15 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                          workEvents_[e].channel + 1, workEvents_[e].a, workEvents_[e].b, workEvents_[e].value);
         }
     }
+    // Panic burst guard clock + Digitakt double-Stop poll (once per block).
+    const double renderNowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    {
+        const uint32_t dsSeq = g_midiClock.doubleStopSeq.load(std::memory_order_relaxed);
+        if (dsSeq != lastDoubleStopSeqSeen_) {
+            lastDoubleStopSeqSeen_ = dsSeq;
+            globalPanicGuardUntil_ = renderNowSec + 0.150;
+        }
+    }
     for (int c = 0; c < nChannels; ++c) {
         Channel& ch = channels_[static_cast<size_t>(c)];
         // Hold a shared_ptr for the whole block so a concurrent setModule() on the
@@ -341,7 +356,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             if (workEvents_[e].channel == c && match) {
                 chanEvents_.push_back(workEvents_[e]);
                 if (workEvents_[e].type == MidiEvent::CC &&
-                    (workEvents_[e].a == 120 || workEvents_[e].a == 123)) allNotesOff = true;
+                    (workEvents_[e].a == 120 || workEvents_[e].a == 121 || workEvents_[e].a == 123)) allNotesOff = true;
                 if (workEvents_[e].type == MidiEvent::NoteOn && workEvents_[e].b > 0) {
                     ++notes;
                     chNoteCount_[static_cast<size_t>(c)].fetch_add(1, std::memory_order_relaxed);
@@ -356,7 +371,10 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             }
         }
         if (notes > 0) noteOnCount_.fetch_add(notes, std::memory_order_relaxed);
-        if (allNotesOff) ch.reset();  // clears arp + module (no stuck notes)
+        if (allNotesOff) {
+            ch.panicNotes();  // silences arp + module; LFO phase/hold untouched
+            panicGuardUntil_[static_cast<size_t>(c)] = renderNowSec + 0.150;
+        }
         Module::ProcessContext ctx;
         ctx.tracks = trackInputs;
         ctx.numTracks = kNumTracks;
@@ -375,6 +393,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                                  arpEvents_.data(), static_cast<int>(arpEvents_.capacity()), frames);
         }
         // Dual LFO non-destructive modulation (base + delta; restore on unmod).
+        bool lfoActive = false;
         {
             const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             const double bpm = (g_midiClock.isActive(nowS) && g_midiClock.bpm.load(std::memory_order_relaxed) > 1.0)
@@ -399,15 +418,6 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                     }
                 }
             }
-            const float off[2] = {ch.lfos(0).advance(frames, bpm), ch.lfos(1).advance(frames, bpm)};
-            float synthDelta[16] = {0};
-            float trackDelta[8] = {0};
-            for (int i = 0; i < 2; ++i) {
-                const int d = ch.lfos(i).destIndex();
-                if (d >= 1 && d <= 16) synthDelta[d - 1] += off[i];
-                else if (d >= 17 && d <= 24) trackDelta[d - 17] += off[i];
-            }
-            uint16_t mask = 0;
             const int np = mod->numParams();
             const int mSlot = mod->machineChoiceParamIndex();
             int mChoice = 0;
@@ -415,59 +425,146 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                 const int nc = mod->params()[static_cast<size_t>(mSlot)].numChoices;
                 mChoice = choiceIndex(nc, baseParam_[static_cast<size_t>(c)][static_cast<size_t>(mSlot)]);
             }
+            bool discrete[16] = {};
             for (int s = 0; s < 16; ++s) {
-                const bool discrete = (s < np) &&
+                discrete[s] = (s < np) &&
                     (mod->params()[s].hint == WidgetHint::Choice || mod->params()[s].hint == WidgetHint::PdCurve ||
                      (mSlot >= 0 && !mod->isParamSlotActive(s, mChoice)));
-                if (!discrete && std::fabs(synthDelta[s]) > 1e-6f) {
-                    const float mv = std::clamp(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)] + synthDelta[s], 0.0f, 1.0f);
-                    mod->setParam(s, mv);
-                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(mv, std::memory_order_relaxed);
-                    mask |= static_cast<uint16_t>(1u << s);
+            }
+            lfoActive =
+                (ch.lfos(0).destIndex() != 0 && std::fabs(ch.lfos(0).depthBipolar()) >= 1e-5) ||
+                (ch.lfos(1).destIndex() != 0 && std::fabs(ch.lfos(1).depthBipolar()) >= 1e-5);
+            // Advance both LFOs by subFrames and apply the resulting deltas
+            // (restore-on-unmod handled per slice via the prev*Mask_ state).
+            auto applyLfoSlice = [&](int subFrames) {
+                const float off[2] = {ch.lfos(0).advance(subFrames, bpm), ch.lfos(1).advance(subFrames, bpm)};
+                float synthDelta[16] = {0};
+                float trackDelta[8] = {0};
+                for (int i = 0; i < 2; ++i) {
+                    const int d = ch.lfos(i).destIndex();
+                    if (d >= 1 && d <= 16) synthDelta[d - 1] += off[i];
+                    else if (d >= 17 && d <= 24) trackDelta[d - 17] += off[i];
+                }
+                uint16_t mask = 0;
+                for (int s = 0; s < 16; ++s) {
+                    if (!discrete[s] && std::fabs(synthDelta[s]) > 1e-6f) {
+                        const float mv = std::clamp(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)] + synthDelta[s], 0.0f, 1.0f);
+                        mod->setParam(s, mv);
+                        modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(mv, std::memory_order_relaxed);
+                        mask |= static_cast<uint16_t>(1u << s);
+                    }
+                }
+                for (int s = 0; s < 16; ++s)
+                    if ((prevSynthModMask_[static_cast<size_t>(c)] & (1u << s)) && !(mask & (1u << s))) {
+                        mod->setParam(s, baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)]);
+                        modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)], std::memory_order_relaxed);
+                    }
+                // when no modulation active, mirror base
+                for (int s = 0; s < 16; ++s)
+                    if (!(mask & (1u << s)))
+                        modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(paramMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].load(std::memory_order_relaxed), std::memory_order_relaxed);
+                prevSynthModMask_[static_cast<size_t>(c)] = mask;
+                uint8_t tmask = 0;
+                for (int s = 0; s < 8; ++s) {
+                    if (std::fabs(trackDelta[s]) <= 1e-6f) continue;
+                    const double b = baseTrack_[static_cast<size_t>(c)][static_cast<size_t>(s)] + trackDelta[s];
+                    switch (s) {
+                        case 0: setTrackGain(c, b * 2.0); break;
+                        case 1: setTrackLow(c, b * 48.0 - 24.0); break;
+                        case 2: setTrackMid(c, b * 48.0 - 24.0); break;
+                        case 3: setTrackHigh(c, b * 48.0 - 24.0); break;
+                        case 4: setTrackDrive(c, b); break;
+                        case 5: setTrackSendDelay(c, b); break;
+                        case 6: setTrackSendReverb(c, b); break;
+                        case 7: setTrackPan(c, b * 2.0 - 1.0); break;
+                    }
+                    tmask |= static_cast<uint8_t>(1u << s);
+                }
+                for (int s = 0; s < 8; ++s) {
+                    if (!((prevTrackModMask_[static_cast<size_t>(c)] & (1u << s)) && !(tmask & (1u << s)))) continue;
+                    const double b = baseTrack_[static_cast<size_t>(c)][static_cast<size_t>(s)];
+                    switch (s) {
+                        case 0: setTrackGain(c, b * 2.0); break;
+                        case 1: setTrackLow(c, b * 48.0 - 24.0); break;
+                        case 2: setTrackMid(c, b * 48.0 - 24.0); break;
+                        case 3: setTrackHigh(c, b * 48.0 - 24.0); break;
+                        case 4: setTrackDrive(c, b); break;
+                        case 5: setTrackSendDelay(c, b); break;
+                        case 6: setTrackSendReverb(c, b); break;
+                        case 7: setTrackPan(c, b * 2.0 - 1.0); break;
+                    }
+                }
+                prevTrackModMask_[static_cast<size_t>(c)] = tmask;
+            };
+            if (!lfoActive) {
+                applyLfoSlice(frames);
+            } else {
+                // LFO-active slicing: arpProcess already ran once for the block
+                // (above). Sort arp events once, then render <=64-sample slices
+                // additionally split at arp event offsets, stepping the LFOs
+                // per slice. Events are delivered in the slice containing
+                // their sampleOffset (arp: rebased to 0; chanEvents: rebased
+                // slice-local) and ctx.tracks pointers advance by the slice
+                // offset so tapped-track inputs stay sample-aligned.
+                if (mod->supportsArp() && arpM > 0) {
+                    for (int a = 1; a < arpM; ++a) {
+                        const MidiEvent key = arpEvents_[static_cast<size_t>(a)];
+                        int b = a - 1;
+                        while (b >= 0 && arpEvents_[static_cast<size_t>(b)].sampleOffset >
+                                          key.sampleOffset) {
+                            arpEvents_[static_cast<size_t>(b + 1)] = arpEvents_[static_cast<size_t>(b)];
+                            --b;
+                        }
+                        arpEvents_[static_cast<size_t>(b + 1)] = key;
+                    }
+                }
+                float* adjTracks[32] = {};
+                const int ptrCount = std::min(32, stereo ? 2 * profile_.trackInputs : profile_.trackInputs);
+                MidiEvent sliceEv[256];
+                int pos = 0, idx = 0;
+                while (pos < frames) {
+                    int segEnd = std::min(pos + 64, frames);
+                    if (mod->supportsArp() && idx < arpM) {
+                        const int off = arpEvents_[static_cast<size_t>(idx)].sampleOffset;
+                        if (off > pos && off < segEnd) segEnd = off;
+                    }
+                    const int segLen = segEnd - pos;
+                    applyLfoSlice(segLen);
+                    int cnt = 0;
+                    if (mod->supportsArp()) {
+                        while (idx < arpM && arpEvents_[static_cast<size_t>(idx)].sampleOffset <= pos) {
+                            if (cnt < 256) {
+                                sliceEv[cnt] = arpEvents_[static_cast<size_t>(idx)];
+                                sliceEv[cnt].sampleOffset = 0;
+                                ++cnt;
+                            }
+                            ++idx;
+                        }
+                    } else {
+                        for (size_t e = 0; e < chanEvents_.size(); ++e) {
+                            const int eo = chanEvents_[e].sampleOffset;
+                            if (eo >= pos && eo < segEnd && cnt < 256) {
+                                sliceEv[cnt] = chanEvents_[e];
+                                sliceEv[cnt].sampleOffset = eo - pos;
+                                ++cnt;
+                            }
+                        }
+                    }
+                    Module::ProcessContext sctx = ctx;
+                    if (trackInputs != nullptr) {
+                        for (int tp = 0; tp < ptrCount; ++tp)
+                            adjTracks[tp] = trackInputs[tp] != nullptr ? trackInputs[tp] + pos : nullptr;
+                        sctx.tracks = adjTracks;
+                    }
+                    if (cnt > 0)
+                        mod->processCtx(sctx, sliceEv, cnt, chanL_.data() + pos, chanR_.data() + pos, segLen);
+                    else
+                        mod->processCtx(sctx, nullptr, 0, chanL_.data() + pos, chanR_.data() + pos, segLen);
+                    pos = segEnd;
                 }
             }
-            for (int s = 0; s < 16; ++s)
-                if ((prevSynthModMask_[static_cast<size_t>(c)] & (1u << s)) && !(mask & (1u << s))) {
-                    mod->setParam(s, baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)]);
-                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(baseParam_[static_cast<size_t>(c)][static_cast<size_t>(s)], std::memory_order_relaxed);
-                }
-            // when no modulation active, mirror base
-            for (int s = 0; s < 16; ++s)
-                if (!(mask & (1u << s)))
-                    modParamMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].store(paramMirror_[static_cast<size_t>(c)][static_cast<size_t>(s)].load(std::memory_order_relaxed), std::memory_order_relaxed);
-            prevSynthModMask_[static_cast<size_t>(c)] = mask;
-            uint8_t tmask = 0;
-            for (int s = 0; s < 8; ++s) {
-                if (std::fabs(trackDelta[s]) <= 1e-6f) continue;
-                const double b = baseTrack_[static_cast<size_t>(c)][static_cast<size_t>(s)] + trackDelta[s];
-                switch (s) {
-                    case 0: setTrackGain(c, b * 2.0); break;
-                    case 1: setTrackLow(c, b * 48.0 - 24.0); break;
-                    case 2: setTrackMid(c, b * 48.0 - 24.0); break;
-                    case 3: setTrackHigh(c, b * 48.0 - 24.0); break;
-                    case 4: setTrackDrive(c, b); break;
-                    case 5: setTrackSendDelay(c, b); break;
-                    case 6: setTrackSendReverb(c, b); break;
-                    case 7: setTrackPan(c, b * 2.0 - 1.0); break;
-                }
-                tmask |= static_cast<uint8_t>(1u << s);
-            }
-            for (int s = 0; s < 8; ++s) {
-                if (!((prevTrackModMask_[static_cast<size_t>(c)] & (1u << s)) && !(tmask & (1u << s)))) continue;
-                const double b = baseTrack_[static_cast<size_t>(c)][static_cast<size_t>(s)];
-                switch (s) {
-                    case 0: setTrackGain(c, b * 2.0); break;
-                    case 1: setTrackLow(c, b * 48.0 - 24.0); break;
-                    case 2: setTrackMid(c, b * 48.0 - 24.0); break;
-                    case 3: setTrackHigh(c, b * 48.0 - 24.0); break;
-                    case 4: setTrackDrive(c, b); break;
-                    case 5: setTrackSendDelay(c, b); break;
-                    case 6: setTrackSendReverb(c, b); break;
-                    case 7: setTrackPan(c, b * 2.0 - 1.0); break;
-                }
-            }
-            prevTrackModMask_[static_cast<size_t>(c)] = tmask;
         }
+        if (!lfoActive) {
         if (mod->supportsArp()) {
             const int m = arpM;
             if (m <= 0) {
@@ -517,6 +614,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             mod->processCtx(ctx, chanEvents_.data(), static_cast<int>(chanEvents_.size()),
                             chanL_.data(), chanR_.data(), frames);
         }
+        }  // if (!lfoActive): single-slice dispatch above (sliced path handled it)
         // Sanitize module output (guards against a bad .so plugin).
         for (int i = 0; i < frames; ++i) {
             if (!std::isfinite(chanL_[static_cast<size_t>(i)])) chanL_[static_cast<size_t>(i)] = 0.0f;
@@ -574,12 +672,17 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
     }
     if (ccTotal > 0) ccCount_.fetch_add(ccTotal, std::memory_order_relaxed);
 
-    // Sync delay tempo to live MIDI clock when active.
+    // Sync delay tempo to live MIDI clock when active; restore the session's
+    // internal tempo on the active->inactive edge (cable unplug / timeout).
     {
         const double nowS2 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (g_midiClock.isActive(nowS2)) {
             const double ebpm = g_midiClock.bpm.load(std::memory_order_relaxed);
             if (ebpm > 1.0) delay_.setTempo(ebpm);
+            delayClockWasActive_ = true;
+        } else if (delayClockWasActive_) {
+            delay_.setTempo(internalDelayBpm_);
+            delayClockWasActive_ = false;
         }
     }
     // Shared sends
@@ -830,13 +933,24 @@ void AudioEngine::applyMasterParam(int slot, double n) {
 }
 
 void AudioEngine::dispatchCc(const MidiEvent& ev) {
-    lastCcNumber_.store(ev.a, std::memory_order_relaxed);
     // Channel Mode / panic CCs (All Sound Off 120, Reset All 121, All Notes Off 123, etc.)
-    // never touch parameter slots or the custom CC map.
+    // never touch parameter slots, the custom CC map, or lastCcNumber_ (MIDI
+    // Learn) — this check must stay BEFORE the lastCcNumber_ store below.
     if (ev.a >= 120) {
         if (verbose_) std::fprintf(stderr, "[cc] DROP channel-mode cc=%d tab=%d focus=%d\n", ev.a, activeTab_.load(std::memory_order_relaxed), ccFocus_.load(std::memory_order_relaxed));
         return;
     }
+    // Panic burst guard: suppress param CCs for 150 ms after a panic CC on
+    // this channel (Digitakt double-stop burst), and globally for 150 ms
+    // after two 0xFC Stops within 500 ms. Applies regardless of CC focus/tab
+    // so SCREEN-mode bursts cannot overwrite SYNTH/LFO/MASTER params.
+    {
+        const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (nowSec < globalPanicGuardUntil_) return;
+        const int gc = ev.channel;
+        if (gc >= 0 && gc < kNumChannels && nowSec < panicGuardUntil_[static_cast<size_t>(gc)]) return;
+    }
+    lastCcNumber_.store(ev.a, std::memory_order_relaxed);
     // Page-Flip CC (default 69): toggle the active channel's SYNTH page A/B.
     if (ev.a == 69) { pageFlipSeq_.fetch_add(1, std::memory_order_relaxed); return; }
     const int focus = ccFocus_.load(std::memory_order_relaxed);
@@ -881,7 +995,9 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
     };
 
     // ARP tab (activeTab 1): CC 70-77 (slot 0..7) drive the arpeggiator.
-    if (tab == 1) {
+    // SCREEN focus only: with SYNTH focus (focus == 0) every CC routes to the
+    // SYNTH branch below, even while the ARP/LFO tabs are on screen.
+    if (tab == 1 && focus != 0) {
         const int c = ev.channel;
         if (c < 0 || c >= profile_.activeChannels) return;
         Module* m = channels_[static_cast<size_t>(c)].module();
@@ -905,12 +1021,20 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
         return;
     }
 
-    if (tab == 4) {
-        // LFO tab: CC 70-85 -> LFO 1/2 param 0..7.
+    if (tab == 4 && focus != 0) {
+        // LFO tab (SCREEN focus only): CC 70-85 -> LFO 1/2 param 0..7, behind
+        // the same soft-takeover pickup as every other tab so a stray knob
+        // CC can never jump an LFO param or flip the editor page.
         if (c < 0 || c >= kNumChannels) return;
+        float cur = lfoMirror(c, slot);
+        if (cur < 0.0f) cur = 0.5f;
+        if (!pickup(lfoLatched_[static_cast<size_t>(c)][static_cast<size_t>(slot)], cur,
+                    lastCcSeen_[static_cast<size_t>(ccCh)][static_cast<size_t>(ev.a)],
+                    hasLastCc_[static_cast<size_t>(ccCh)][static_cast<size_t>(ev.a)])) return;
         channels_[static_cast<size_t>(c)].lfos(slot / 8).setParam(slot % 8, n);
         lfoMirror_[static_cast<size_t>(c)][static_cast<size_t>(slot)].store(static_cast<float>(n), std::memory_order_relaxed);
         lfoCcSlot_.store(slot, std::memory_order_relaxed);
+        lfoCcChannel_.store(c, std::memory_order_relaxed);
         lfoCcSeq_.fetch_add(1, std::memory_order_relaxed);
         if (verbose_) std::fprintf(stderr, "[cc] LFO ch=%d cc=%d slot=%d val=%.3f\n", c + 1, ev.a, slot, n);
         return;
@@ -987,6 +1111,7 @@ void AudioEngine::reset() {
 
 void AudioEngine::resetPickupAll() {
     for (auto& r : paramLatched_) r.fill(false);
+    for (auto& r : lfoLatched_) r.fill(false);
     for (auto& r : arpLatched_) r.fill(false);
     for (auto& r : trackLatched_) r.fill(false);
     masterLatched_.fill(false);
@@ -1010,6 +1135,7 @@ void AudioEngine::setChannelLfoParam(int ch, int slot, double norm) {
     norm = std::clamp(norm, 0.0, 1.0);
     channels_[static_cast<size_t>(ch)].lfos(static_cast<int>(slot) / 8).setParam(slot % 8, norm);
     lfoMirror_[static_cast<size_t>(ch)][static_cast<size_t>(slot)].store(static_cast<float>(norm), std::memory_order_relaxed);
+    lfoLatched_[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = false;
     paramLatched_[static_cast<size_t>(ch)][static_cast<size_t>(slot % 8)] = false;
     const int t = focusTrack_.load(std::memory_order_relaxed);
     if (t >= 0 && t < kNumTracks) trackLatched_[static_cast<size_t>(t)][static_cast<size_t>(slot % 8)] = false;

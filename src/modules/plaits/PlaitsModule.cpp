@@ -28,7 +28,7 @@ PlaitsModule::PlaitsModule() {
     specs_[9] = {"DEC",79,0.01,4.0,1.5,false,WidgetHint::Envelope,nullptr,0};
     specs_[10]= {"SUS",80,0.0,1.0,1.0,false,WidgetHint::Envelope,nullptr,0};
     specs_[11]= {"REL",81,0.005,5.0,0.35,false,WidgetHint::Envelope,nullptr,0};
-    specs_[12]= {"CUTOFF",82,40.0,20000.0,20000.0,false,WidgetHint::Filter,nullptr,0};
+    specs_[12]= {"CUTOFF",82,20.0,18000.0,18000.0,false,WidgetHint::Filter,nullptr,0};
     specs_[13]= {"RESO",83,0.5,8.5,0.7,false,WidgetHint::Filter,nullptr,0};
     specs_[14]= {"MOD AMT",84,-1.0,1.0,0.0,true,WidgetHint::Bipolar,nullptr,0};
     specs_[15]= {"VOL",85,-60.0,0.0,-3.0,false,WidgetHint::Level,nullptr,0};
@@ -37,8 +37,18 @@ PlaitsModule::PlaitsModule() {
 
 PlaitsModule::~PlaitsModule() = default;
 
+void PlaitsModule::seedFilter() {
+    cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+    resSmooth_ = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+    lpfL_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+    lpfR_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+    lpfL_.reset();
+    lpfR_.reset();
+}
+
 void PlaitsModule::prepare(double sampleRate, int) {
     sr_ = sampleRate;
+    seedFilter();
 }
 
 void PlaitsModule::setParam(int index, double norm) {
@@ -53,6 +63,7 @@ void PlaitsModule::reset() {
         voices_[i].Init(&allocator);
     }
     for (int i=0;i<kVoices;++i) voiceActive_[i]=false;
+    seedFilter();
 }
 
 void PlaitsModule::process(const MidiEvent* events, int n, const float*, const float*,
@@ -127,9 +138,18 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
     (void)atk;
     float vol = static_cast<float>(normToValue(specs_[15], norm_[15]));
     float volGain = (vol <= -59.9f) ? 0.0f : static_cast<float>(std::pow(10.0, vol/20.0));
+    // Page B CUTOFF/RESO: stereo Biquad LPF, updated per sample with ~18 ms
+    // one-pole smoothing (zipper-free under LFO sweeps; never hard-bypassed).
+    const double cutoffHz = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+    const double reso = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+    const double kSmooth = 1.0 - std::exp(-(1.0 / sr_) / 0.018);
     for (int i=0;i<frames;++i) {
-        L[i] = mixL[i]*volGain;
-        R[i] = mixR[i]*volGain;
+        cutSmooth_ += (cutoffHz - cutSmooth_) * kSmooth;
+        resSmooth_ += (reso - resSmooth_) * kSmooth;
+        lpfL_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+        lpfR_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+        L[i] = lpfL_.process(mixL[i]*volGain);
+        R[i] = lpfR_.process(mixR[i]*volGain);
     }
 }
 

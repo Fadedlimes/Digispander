@@ -57,8 +57,9 @@ private:
     float velGain_ = 1.0f;
 
     float cutoff_ = 18000.0f, reso_ = 0.7f, volDb_ = -4.0f;
+    float cutSmooth_ = 18000.0f, resoSmooth_ = 0.7f;
+    float smoothK_ = 0.001f;
     Biquad lpf_;
-    bool lpfOn_ = false;
     float volGain_ = 1.0f;
     bool pageBDirty_ = true;
 };

@@ -1520,9 +1520,11 @@ void ExpanderEditor::timerCallback() {
     const uint32_t lb = engine_.lfoLockBlockedSeq();
     if (lb != lastLfoLockBlocked_) { lastLfoLockBlocked_ = lb; lfoLockToast_ = 24; }  // ~0.8s
     if (lfoLockToast_ > 0) --lfoLockToast_;
-    // LFO tab CC auto-page flip.
+    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || palModal_ || help_;
+    // LFO tab CC auto-page flip (channel-scoped: another channel's LFO CC
+    // must never flip the page of the channel being viewed).
     const uint32_t lseq = engine_.lfoCcSeq();
-    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); if (tab_ == 3 && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
+    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
     // Visualizer: drain engine taps and advance simulation at 30 Hz (never in paint).
     {
         VizNoteEvent notes[64];
@@ -1550,7 +1552,6 @@ void ExpanderEditor::timerCallback() {
         }
     }
     // Page-Flip CC (69) toggles SYNTH page A/B (suppressed while any modal/popup is open).
-    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || palModal_ || help_;
     const unsigned int pf = engine_.pageFlipSeq();
     if (pf != lastPageFlip_) { lastPageFlip_ = pf; if (tab_ == 1 && !modalOpen) page_ ^= 1; }
     // Auto-switch SYNTH page (A/B) when a Page A/B CC lands on the shown channel.
@@ -2280,7 +2281,7 @@ const int pc = pageCount();
                     default: return juce::String();
                 }
             };
-            const bool clkActive = g_midiClock.active.load(std::memory_order_relaxed) != 0;
+            const bool clkActive = g_midiClock.isActiveNow();
             const double clkBpm = g_midiClock.bpm.load(std::memory_order_relaxed);
             for (int i = 0; i < 8; ++i) {
                 const int col = i % 4, row = i / 4;

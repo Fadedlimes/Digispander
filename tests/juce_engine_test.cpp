@@ -23,6 +23,9 @@
 #include "WavetableBank.h"
 #include "StrataModule.h"
 #include "SessionRecorder.h"
+#if (defined(__unix__) && !defined(__APPLE__))
+#include "JackAudioIO.h"
+#endif
 #include "PdCurveShape.h"
 #include "ExpanderEditor.h"
 #include "Session.h"
@@ -1034,6 +1037,84 @@ int main() {
         CHECK(ed.debugChoicePopupNumItems() >= 8);
         ed.debugApplyChoicePopup(3);
         CHECK(!ed.debugChoicePopupOpen());
+    }
+
+    // ---- Oversized-block chunking (JACK/PipeWire quantum regression) ----
+    {
+        // Simulate JackAudioIO::process sub-chunking: deliver each event on
+        // the slice matching its sampleOffset (rebased), slices <= prepared.
+        auto chunkedRender = [&](AudioEngine& eng, const MidiEvent* ev, int n, int totalFrames,
+                                 int chunkMax, std::vector<float>& outL) {
+            std::vector<float> outR(static_cast<size_t>(totalFrames), 0.0f);
+            std::vector<float> uL(static_cast<size_t>(totalFrames), 0.0f);
+            std::vector<float> uR(static_cast<size_t>(totalFrames), 0.0f);
+            outL.assign(static_cast<size_t>(totalFrames), 0.0f);
+            std::vector<float*> ptrs(32, nullptr);
+            for (int pos = 0; pos < totalFrames;) {
+                const int seg = std::min(chunkMax, totalFrames - pos);
+                MidiEvent buf[32];
+                int cnt = 0;
+                for (int i = 0; i < n; ++i) {
+                    int dest = ev[i].sampleOffset;
+                    if (dest < 0) dest = 0;
+                    if (dest >= totalFrames) dest = totalFrames - 1;
+                    if (dest >= pos && dest < pos + seg) {
+                        buf[cnt] = ev[i];
+                        buf[cnt].sampleOffset = dest - pos;
+                        ++cnt;
+                    }
+                }
+                eng.render(ptrs.data(), buf, cnt, outL.data() + pos, outR.data() + pos,
+                           uL.data() + pos, uR.data() + pos, seg);
+                pos += seg;
+            }
+        };
+        // A single oversized render call is discarded by AudioEngine's guard
+        // (prepared 64, one 256-frame call): the NoteOn never lands.
+        {
+            AudioEngine eng;
+            eng.prepare(48000.0, 64);
+            eng.setModule(0, createModule("vapoly"));
+            std::vector<float> oL(256, 0.0f), oR(256, 0.0f), uL(256, 0.0f), uR(256, 0.0f);
+            std::vector<float*> ptrs(32, nullptr);
+            MidiEvent on{};
+            on.type = MidiEvent::NoteOn; on.a = 60; on.b = 100;
+            eng.render(ptrs.data(), &on, 1, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+            CHECK(eng.noteOnCount() == 0);
+        }
+        // Chunked delivery (<= prepared size) preserves the NoteOn wherever
+        // its sampleOffset falls (0 and 200 within a 256-frame period).
+        for (int off : {0, 200}) {
+            AudioEngine eng;
+            eng.prepare(48000.0, 64);
+            eng.setModule(0, createModule("vapoly"));
+            MidiEvent on{};
+            on.type = MidiEvent::NoteOn; on.a = 60; on.b = 100; on.sampleOffset = off;
+            std::vector<float> oL;
+            chunkedRender(eng, &on, 1, 256, 64, oL);
+            CHECK(eng.noteOnCount() >= 1);
+            bool any = false;
+            for (float v : oL) if (std::fabs(v) > 1e-6f) any = true;
+            CHECK(any);
+        }
+#if (defined(__unix__) && !defined(__APPLE__))
+        // Real backend: startup must prepare >= 8192 frames of headroom so a
+        // 2048-frame PipeWire quantum can never hit AudioEngine's guard.
+        {
+            JackAudioIO jack;
+            MidiRingBuffer jr(4096);
+            AudioEngine eng;
+            AudioConfig cfg;
+            cfg.clientName = "expander-test";
+            cfg.connectLocal = false;
+            cfg.connectUsb = false;
+            cfg.autoConnect = false;
+            if (jack.start(eng, jr, cfg)) {
+                CHECK(jack.preparedMaxBlock() >= 8192);
+                jack.stop();
+            }
+        }
+#endif
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

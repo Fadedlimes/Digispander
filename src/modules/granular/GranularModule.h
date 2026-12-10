@@ -54,6 +54,8 @@ private:
     int spawnCount_ = 0;
     std::array<Grain, 32> grains_;
     Biquad lpL_, lpR_;
+    double cutSmooth_ = 10000.0;
+    double resSmooth_ = 1.5;
     std::atomic<float> inPeak_{0}, bufPeak_{0}, outPeak_{0};
 };
 

@@ -111,7 +111,7 @@ void MidiInputRouter::dispatchAt(const juce::MidiMessage& m, double nowSeconds) 
     // resets arp phase; Stop (0xFC) clears active.
     if (m.isMidiClock()) { g_midiClock.onTickAt(nowSeconds); return; }
     if (m.isMidiStart()) { g_midiClock.start(); return; }
-    if (m.isMidiStop()) { g_midiClock.stop(); return; }
+    if (m.isMidiStop()) { g_midiClock.stopAt(nowSeconds); return; }
     // Drop remaining realtime / active-sense / syssex so they never reach the ring.
     if (m.isActiveSense() || m.isSysEx() ||
         m.isSongPositionPointer() || m.isQuarterFrame() || m.isFullFrame() ||

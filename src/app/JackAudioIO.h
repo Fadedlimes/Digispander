@@ -21,6 +21,9 @@ public:
     bool active() const override { return client_ != nullptr; }
     double sampleRate() const override { return sr_; }
     int blockSize() const override { return block_; }
+    // Engine buffers are prepared for at least this many frames (headroom
+    // over the JACK buffer size at open time; PipeWire quanta are dynamic).
+    int preparedMaxBlock() const { return preparedMaxBlock_; }
     DeviceProfile detectedProfile() const override { return detected_; }
     const std::vector<std::string>& trackPortNames() const override { return trackPortNames_; }
     unsigned long xruns() const { return xruns_; }
@@ -47,6 +50,7 @@ private:
     std::vector<MidiEvent> events_;
     double sr_ = 48000.0;
     int block_ = 512;
+    int preparedMaxBlock_ = 8192;
     unsigned long xruns_ = 0;
     int connects_ = 0;
     std::vector<std::string> connections_;

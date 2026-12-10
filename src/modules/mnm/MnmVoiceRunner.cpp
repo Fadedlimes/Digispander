@@ -17,6 +17,7 @@ void MnmVoiceRunner::prepare(double hostSampleRate) {
     sr_ = hostSampleRate;
     direct_ = (hostSampleRate == kNativeRate);
     phaseInc_ = kNativeRate / hostSampleRate;
+    smoothK_ = static_cast<float>(1.0 - std::exp(-(1.0 / sr_) / 0.018));
     reset();
 }
 
@@ -33,6 +34,10 @@ void MnmVoiceRunner::reset() {
     frac_ = 0.0;
     for (float& h : hist_) h = 0.0f;
     blockPos_ = opxy::block_frames;
+    cutSmooth_ = cutoff_;
+    resoSmooth_ = reso_;
+    lpf_.setLowpass(sr_, cutSmooth_, resoSmooth_);
+    lpf_.reset();
     if (machine_ >= 0) mnmReset(machine_, state_, common_, 1);
 }
 
@@ -63,7 +68,7 @@ void MnmVoiceRunner::setPageB(float atk, float dec, float sus, float rel, float 
     dec_ = std::max(0.001f, dec);
     sus_ = std::clamp(sus, 0.0f, 1.0f);
     rel_ = std::max(0.001f, rel);
-    cutoff_ = std::clamp(cutoff, 40.0f, 18000.0f);
+    cutoff_ = std::clamp(cutoff, 20.0f, std::min(18000.0f, 0.42f * static_cast<float>(sr_)));
     reso_ = std::clamp(reso, 0.5f, 8.5f);
     glide_ = std::clamp(glide, 0.0f, 0.5f);
     volDb_ = std::clamp(volDb, -60.0f, 0.0f);
@@ -158,12 +163,15 @@ float MnmVoiceRunner::resample() {
 
 void MnmVoiceRunner::applyPageB(float& s) {
     if (pageBDirty_) {
-        lpfOn_ = cutoff_ < 19500.0f;
-        if (lpfOn_) lpf_.setLowpass(sr_, cutoff_, reso_);
         volGain_ = (volDb_ <= -59.9f) ? 0.0f : static_cast<float>(std::pow(10.0, volDb_ / 20.0));
         pageBDirty_ = false;
     }
-    if (lpfOn_) s = static_cast<float>(lpf_.process(s));
+    // Per-sample smoothed LPF (always in circuit): ~18 ms one-pole on
+    // cutoff/reso, coeffs refreshed every sample so LFO sweeps are smooth.
+    cutSmooth_ += (cutoff_ - cutSmooth_) * smoothK_;
+    resoSmooth_ += (reso_ - resoSmooth_) * smoothK_;
+    lpf_.setLowpass(sr_, cutSmooth_, resoSmooth_);
+    s = static_cast<float>(lpf_.process(s));
 }
 
 void MnmVoiceRunner::process(float* L, float* R, int frames) {

@@ -8,12 +8,22 @@
 namespace expander {
 
 namespace {
+// Standard PolyBLEP discontinuity correction for a phase-wrapping edge.
+inline double polyblep(double t, double dt) {
+    if (dt <= 0.0 || dt >= 0.5) return 0.0;
+    if (t < dt) { const double x = t / dt; return x + x - x * x - 1.0; }
+    if (t > 1.0 - dt) { const double x = (t - 1.0) / dt; return x * x + x + x + 1.0; }
+    return 0.0;
+}
 // Smooth 4-way blend: SINE (0) -> TRI (1/3) -> SAW (2/3) -> SQR (1).
-inline double waveSample(double phase, double wave) {
+// Saw/square are PolyBLEP-corrected at BOTH edges (rising at 0.0, falling at
+// 0.5 for square), matching stratim's correction.
+inline double waveSample(double phase, double dtPhase, double wave) {
     const double sine = std::sin(6.283185307179586 * phase);
     const double tri  = (phase < 0.5) ? (4.0 * phase - 1.0) : (3.0 - 4.0 * phase);
-    const double saw  = 2.0 * phase - 1.0;
-    const double sqr  = (phase < 0.5) ? 1.0 : -1.0;
+    const double saw  = 2.0 * phase - 1.0 - polyblep(phase, dtPhase);
+    const double sqr  = ((phase < 0.5) ? 1.0 : -1.0) + polyblep(phase, dtPhase) -
+                        polyblep(std::fmod(phase + 0.5, 1.0), dtPhase);
     if (wave < 1.0 / 3.0) return sine * (1.0 - wave * 3.0) + tri * (wave * 3.0);
     if (wave < 2.0 / 3.0) { const double f = (wave - 1.0 / 3.0) * 3.0; return tri * (1.0 - f) + saw * f; }
     const double f = (wave - 2.0 / 3.0) * 3.0;
@@ -152,7 +162,7 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
         for (auto& v : voices_) {
             const bool gate = v.active;
             v.amp = adsr(v.amp, ampA, ampD, ampS, ampR, gate, dt);
-            v.flt = adsr(v.flt, ampA, ampD, fAmt, ampR, gate, dt);
+            v.flt = adsr(v.flt, ampA, ampD, ampS, ampR, gate, dt);
             if (!gate && v.amp < 1e-4) { v.amp = 0.0; v.flt = 0.0; continue; }
             const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * fAmt * 4.0), 20.0, 0.42 * sr_);
             const double k = 1.0 - std::exp(-dt / 0.020);
@@ -162,9 +172,9 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             v.p1 += v.i1; if (v.p1 >= 1.0) v.p1 -= 1.0;
             v.p2 += v.i2; if (v.p2 >= 1.0) v.p2 -= 1.0;
             v.p3 += v.i3; if (v.p3 >= 1.0) v.p3 -= 1.0;
-            const double o1 = waveSample(v.p1, wave);
-            const double o2 = waveSample(v.p2, wave);
-            const double sub = waveSample(v.p3, wave);
+            const double o1 = waveSample(v.p1, v.i1, wave);
+            const double o2 = waveSample(v.p2, v.i2, wave);
+            const double sub = waveSample(v.p3, v.i3, wave);
             const double osc = o1 * (1.0 - mix) + o2 * mix + sub * subLevel;
             s += std::tanh(v.lp.process(osc) * drive) * v.amp;
         }

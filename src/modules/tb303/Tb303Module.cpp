@@ -10,7 +10,7 @@ Tb303Module::Tb303Module() {
     specs_ = {{
         {"Waveform", 16, 0.0, 1.0, 0.0, false, WidgetHint::Waveform2},
         {"Tuning", 17, 400.0, 480.0, 440.0, false, WidgetHint::Bipolar},
-        {"Cutoff", 18, 100.0, 12000.0, 800.0, false, WidgetHint::Filter},
+        {"Cutoff", 18, 20.0, 18000.0, 800.0, false, WidgetHint::Filter},
         {"Resonance", 19, 0.0, 100.0, 20.0, false, WidgetHint::Filter},
         {"EnvMod", 20, 0.0, 100.0, 50.0, false, WidgetHint::Dial},
         {"Decay", 21, 30.0, 3000.0, 300.0, false, WidgetHint::Envelope},

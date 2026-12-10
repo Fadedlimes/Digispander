@@ -54,9 +54,9 @@ private:
     bool strumPending_ = false;
     int tonic_ = 60;
     float volGain_ = 1.0f;
-    bool pageBDirty_ = true;
     Biquad lpf_;
-    bool lpfOn_ = false;
+    double cutSmooth_ = 18000.0;
+    double resSmooth_ = 0.7;
     float width_ = 0.8f;
     int model_ = 0;
 };

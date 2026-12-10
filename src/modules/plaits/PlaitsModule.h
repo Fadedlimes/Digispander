@@ -29,6 +29,7 @@ public:
 
 private:
     void processFrames(float* L, float* R, int frames);
+    void seedFilter();  // (re)seeds Page B filter smoothers from current norms
 
     std::array<ParamSpec, 16> specs_;
     std::array<double, 16> norm_ = {};
@@ -46,9 +47,10 @@ private:
     // ADSR external
     float atk_=0.001f, dec_=1.5f, sus_=1.0f, rel_=0.35f;
     float volGain_ = 1.0f;
-    bool pageBDirty_ = true;
-    Biquad lpf_;
-    bool lpfOn_ = false;
+    // Page B stereo LPF (slots 12/13), coeffs updated per sample.
+    Biquad lpfL_, lpfR_;
+    double cutSmooth_ = 18000.0;
+    double resSmooth_ = 0.7;
 };
 
 }  // namespace expander

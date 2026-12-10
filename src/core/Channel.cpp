@@ -65,6 +65,27 @@ void Channel::process(const MidiEvent* evts, int n,
     }
 }
 
+void Channel::panicNotes() {
+    // Identical to reset() except the LFOs are deliberately NOT reset:
+    // a MIDI panic must silence voices without disturbing LFO phase/hold.
+    const int arpNote = arp_.currentNote();
+    arp_.reset();
+    auto mod = modulePtr();
+    if (mod && arpNote >= 0) {
+        MidiEvent off{};
+        off.type = MidiEvent::NoteOff;
+        off.channel = 0;
+        off.a = arpNote;
+        off.b = 0;
+        mod->process(&off, 1, nullptr, nullptr, tmpL_.data(), tmpR_.data(), 1);
+    }
+    if (mod) {
+        mod->reset();
+    }
+    std::fill(tmpL_.begin(), tmpL_.end(), 0.0f);
+    std::fill(tmpR_.begin(), tmpR_.end(), 0.0f);
+}
+
 void Channel::reset() {
     // Silence a currently-sounding arp note so it can never stick.
     const int arpNote = arp_.currentNote();

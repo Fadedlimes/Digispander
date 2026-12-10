@@ -47,6 +47,11 @@ public:
                  const float* inL, const float* inR,
                  float* L, float* R, int frames);
     void reset();
+    // Silence active voices/notes and reset the arpeggiator WITHOUT touching
+    // LFO state. Used on MIDI panic (CC 120/121/123) so a Digitakt stop burst
+    // cannot disturb LFO phase/hold; full LFO reset stays in reset() above
+    // (init / session restore / explicit reset only).
+    void panicNotes();
 
 private:
     std::shared_ptr<Module> module_;

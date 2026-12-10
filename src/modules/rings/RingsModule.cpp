@@ -38,7 +38,7 @@ RingsModule::RingsModule() {
     specs_[9] = {"DEC",79,0.01,4.0,1.5,false,WidgetHint::Envelope,nullptr,0};
     specs_[10]= {"SUS",80,0.0,1.0,1.0,false,WidgetHint::Envelope,nullptr,0};
     specs_[11]= {"REL",81,0.005,5.0,2.5,false,WidgetHint::Envelope,nullptr,0};
-    specs_[12]= {"CUTOFF",82,40.0,20000.0,20000.0,false,WidgetHint::Filter,nullptr,0};
+    specs_[12]= {"CUTOFF",82,20.0,18000.0,18000.0,false,WidgetHint::Filter,nullptr,0};
     specs_[13]= {"RESO",83,0.5,8.5,0.7,false,WidgetHint::Filter,nullptr,0};
     specs_[14]= {"WIDTH",84,0.0,1.0,0.8,false,WidgetHint::Dial,nullptr,0};
     specs_[15]= {"VOL",85,-60.0,0.0,-2.0,false,WidgetHint::Level,nullptr,0};
@@ -50,6 +50,10 @@ RingsModule::RingsModule() {
 void RingsModule::prepare(double sampleRate, int) {
     sr_ = sampleRate;
     direct_ = (sampleRate == 48000.0);
+    cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+    resSmooth_ = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+    lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+    lpf_.reset();
 }
 
 void RingsModule::setParam(int index, double norm) {
@@ -63,7 +67,6 @@ void RingsModule::setParam(int index, double norm) {
             part_.Init(reverbBuffer_.data());
             part_.set_model(static_cast<rings::ResonatorModel>(newModel));
             lpf_.reset();
-            pageBDirty_ = true;
         }
     }
     if (index==1) part_.set_polyphony(choiceIndex(3,norm_[1])==0?1:(choiceIndex(3,norm_[1])==1?2:4));
@@ -81,7 +84,6 @@ void RingsModule::setParam(int index, double norm) {
     rel_ = static_cast<float>(normToValue(specs_[11], norm_[11]));
     width_ = static_cast<float>(norm_[14]);
     volGain_ = (normToValue(specs_[15], norm_[15]) <= -59.9) ? 0.0f : static_cast<float>(std::pow(10.0, normToValue(specs_[15], norm_[15])/20.0));
-    pageBDirty_ = true;
 }
 
 void RingsModule::reset() {
@@ -91,6 +93,10 @@ void RingsModule::reset() {
     perf_.internal_strum = false;
     perf_.internal_exciter = true; perf_.internal_strum = false;
     env_ = 0.0f; envStage_ = 2;
+    cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+    resSmooth_ = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+    lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+    lpf_.reset();
 }
 
 int RingsModule::audioSourceTrack() const {
@@ -156,6 +162,10 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
     float decStep = 1.0f / (std::max(0.001f,dec_)*(float)sr_);
     float relStep = 1.0f / (std::max(0.001f,rel_)*(float)sr_);
     std::vector<float> out(frames,0.0f), aux(frames,0.0f);
+    // Page B filter targets (per-sample smoothed below; always in circuit).
+    const double cutoffHz = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+    const double resoHz = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+    const double kSmooth = 1.0 - std::exp(-(1.0 / sr_) / 0.018);
     // slice into 24
     while (pos < frames) {
         int chunk = std::min(kMaxBlock, frames - pos);
@@ -175,8 +185,10 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
             else if (envStage_==3){ env_ -= relStep*relStart_; if(env_<=0) env_=0; }
             float s = (1.0f-width_)*0.5f*(outChunk[i]+auxChunk[i]) + width_*outChunk[i];
             if (perf_.internal_exciter) s *= env_;
-            if (pageBDirty_) { lpfOn_ = (normToValue(specs_[12],norm_[12]) < 19500.0); if (lpfOn_) lpf_.setLowpass(sr_, (float)normToValue(specs_[12],norm_[12]), (float)normToValue(specs_[13],norm_[13])); volGain_ = (normToValue(specs_[15],norm_[15])<=-59.9)?0.0f:(float)std::pow(10.0,normToValue(specs_[15],norm_[15])/20.0); pageBDirty_=false; }
-            if (lpfOn_) s = lpf_.process(s);
+            cutSmooth_ += (cutoffHz - cutSmooth_) * kSmooth;
+            resSmooth_ += (resoHz - resSmooth_) * kSmooth;
+            lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+            s = lpf_.process(s);
             s *= volGain_;
             if (!std::isfinite(s)) { s = 0.0f; lpf_.reset(); }
             out[pos+i] = s; aux[pos+i]=s;
