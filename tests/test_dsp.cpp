@@ -5,7 +5,7 @@
 
 #include "Compressor.h"
 #include "Delay.h"
-#include "Drive.h"
+#include "TrackInsert.h"
 #include "Eq.h"
 #include "Reverb.h"
 
@@ -86,7 +86,8 @@ TEST(reverb_finite) {
 }
 
 TEST(drive_saturates) {
-    Drive d;
+    TrackInsert d;  // default type SAT == original Drive behaviour
+    d.prepare(48000.0);
     d.setAmount(0.5);
     std::vector<float> L(64, 0.5f), R(64, 0.5f);
     d.process(L.data(), R.data(), 64);

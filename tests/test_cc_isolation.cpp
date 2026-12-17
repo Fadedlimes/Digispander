@@ -268,3 +268,115 @@ TEST(trkfx_ignores_cc_slot_ge_8) {
     }
     CHECK_NEAR(e.fxMirror(0), 0.5, 1e-6);  // slot 0 untouched
 }
+
+TEST(arp_cc_seq_advances_only_when_applied) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 64;
+    e.prepare(48000.0, frames);
+    e.setCcPickup(false);
+    e.setModule(0, createModule("tb303"));  // supportsArp
+    e.setMidiRx(0);
+    e.setCcFocus(1);     // SCREEN
+    e.setCcBank(1);      // CC 70-85
+    e.setActiveTab(1);   // ARP
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[i] = in.data() + static_cast<size_t>(i) * frames;
+    auto cc = [&](int a, int v) {
+        MidiEvent ev{};
+        ev.type = MidiEvent::CC; ev.channel = 0; ev.a = a; ev.b = v;
+        e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    };
+
+    CHECK(e.arpCcSeq() == 0);
+    CHECK(e.arpCcChannel() == -1);
+    CHECK(e.arpCcSlot() == -1);
+
+    cc(70, 100);  // slot 0 applies
+    CHECK(e.arpCcSeq() == 1);
+    CHECK(e.arpCcChannel() == 0);
+    CHECK(e.arpCcSlot() == 0);
+    CHECK_NEAR(e.arpMirror(0, 0), 100.0 / 127.0, 1e-6);
+
+    const unsigned int t0 = e.trackCcSeq();
+    const unsigned int s0 = e.synthCcSeq();
+    cc(73, 64);  // slot 3 applies
+    CHECK(e.arpCcSeq() == 2);
+    CHECK(e.arpCcSlot() == 3);
+    CHECK(e.trackCcSeq() == t0);   // ARP CC must not bump TRK FX seq
+    CHECK(e.synthCcSeq() == s0);   // ... nor SYNTH seq
+
+    cc(78, 64);  // slot 8: out of ARP range -> dropped
+    CHECK(e.arpCcSeq() == 2);
+
+    // PKP+ blocked CC must NOT bump arpCcSeq.
+    e.setChannelArpParam(0, 0, 1.0);  // mirror = 1.0, latch cleared
+    e.setCcPickup(true);              // soft takeover (resets latches)
+    const auto pb0 = e.pickupBlockedSeq();
+    cc(70, 0);  // far from 1.0 -> pickup-blocked
+    CHECK(e.arpCcSeq() == 2);
+    CHECK(e.pickupBlockedSeq() != pb0);
+    cc(70, 127);  // within pickup window -> latches and applies
+    CHECK(e.arpCcSeq() == 3);
+    CHECK(e.arpCcSlot() == 0);
+    CHECK(e.arpCcChannel() == 0);
+}
+
+TEST(track_cc_seq_advances_only_when_applied) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 64;
+    e.prepare(48000.0, frames);
+    e.setCcPickup(false);
+    e.setMidiRx(0);
+    e.setCcFocus(1);     // SCREEN
+    e.setCcBank(1);      // CC 70-85
+    e.setActiveTab(2);   // TRK FX
+    e.setFocusTrack(2);  // TRK FX branch targets focusTrack_, NOT ev.channel
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[i] = in.data() + static_cast<size_t>(i) * frames;
+    auto cc = [&](int ch, int a, int v) {
+        MidiEvent ev{};
+        ev.type = MidiEvent::CC; ev.channel = ch; ev.a = a; ev.b = v;
+        e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    };
+
+    CHECK(e.trackCcSeq() == 0);
+    CHECK(e.trackCcTrack() == -1);
+    CHECK(e.trackCcSlot() == -1);
+
+    // ev.channel=7 deliberately differs from focusTrack=2: recorded track
+    // must be the focusTrack the branch actually acted on.
+    cc(7, 72, 100);  // slot 2 applies
+    CHECK(e.trackCcSeq() == 1);
+    CHECK(e.trackCcTrack() == 2);
+    CHECK(e.trackCcSlot() == 2);
+    CHECK_NEAR(e.fxMirror(2), 100.0 / 127.0, 1e-6);  // fxMirror uses focusTrack
+
+    const unsigned int a0 = e.arpCcSeq();
+    const unsigned int s0 = e.synthCcSeq();
+    cc(7, 70, 64);  // slot 0 applies
+    CHECK(e.trackCcSeq() == 2);
+    CHECK(e.trackCcSlot() == 0);
+    CHECK(e.arpCcSeq() == a0);    // TRK FX CC must not bump ARP seq
+    CHECK(e.synthCcSeq() == s0);  // ... nor SYNTH seq
+
+    cc(7, 78, 64);  // slot 8: out of TRK FX range -> dropped
+    CHECK(e.trackCcSeq() == 2);
+
+    // PKP+ blocked CC must NOT bump trackCcSeq.
+    e.setTrackFxParam(2, 1.0);  // focusTrack mirror = 1.0, latch cleared
+    e.setCcPickup(true);        // soft takeover (resets latches)
+    const auto pb0 = e.pickupBlockedSeq();
+    cc(7, 72, 0);  // far from 1.0 -> pickup-blocked
+    CHECK(e.trackCcSeq() == 2);
+    CHECK(e.pickupBlockedSeq() != pb0);
+    cc(7, 72, 127);  // within pickup window -> latches and applies
+    CHECK(e.trackCcSeq() == 3);
+    CHECK(e.trackCcTrack() == 2);
+    CHECK(e.trackCcSlot() == 2);
+}

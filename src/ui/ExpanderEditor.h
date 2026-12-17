@@ -81,6 +81,12 @@ public:
     int  debugGetFocusLevel() const { return focusLevel_; }
     int  debugGetGridRow() const { return gridRow_; }
     int  debugGetGridCol() const { return gridCol_; }
+    void debugTimerTick() { timerCallback(); }  // deterministic 30 Hz tick for tests
+    float debugCcFlashSynth(int s) const { return (s >= 0 && s < 16) ? ccFlashSynth_[s] : 0.0f; }
+    float debugCcFlashArp(int s) const { return (s >= 0 && s < 8) ? ccFlashArp_[s] : 0.0f; }
+    float debugCcFlashLfo(int s) const { return (s >= 0 && s < 16) ? ccFlashLfo_[s] : 0.0f; }
+    float debugCcFlashTrk(int s) const { return (s >= 0 && s < 8) ? ccFlashTrk_[s] : 0.0f; }
+    float debugCcFlashMaster(int s) const { return (s >= 0 && s < 16) ? ccFlashMaster_[s] : 0.0f; }
 
 private:
     void timerCallback() override;
@@ -103,6 +109,13 @@ private:
 
     // Reactive widgets.
     void drawWidget(WidgetHint hint, int x, int y, int w, int h, float v, int paramIndex);
+    // 1-bit CC-activity highlight for one parameter cell (flash > 0.04f):
+    // ONLY the crisp 4 px outer corner L-brackets, 2 px outside the widget
+    // box -- drawCcFlash on standard 4x2 grids (widget at (x, y+12, 108x60)),
+    // drawCcFlashStrata on strataPageA 2x4 cells (widget at (cx, cy+10, 110x32)).
+    // All drawing via px/hline/vline (bounds-checked in px()).
+    void drawCcFlash(float flash, int x, int y);
+    void drawCcFlashStrata(float flash, int cx, int cy);
     void drawPdCurve(int x, int y, int w, int h, int type, double amount);
     void drawChoiceLabel(int x, int y, int w, int h, const juce::String& label);
     void drawLfoWave(int x, int y, int w, int h, int wave);
@@ -214,6 +227,18 @@ private:
     // Auto-switch SYNTH page when a Page A/B CC lands on the shown channel.
     unsigned int lastSynthCcSeq_ = 0;
     unsigned int lastMasterCcSeq_ = 0;
+    unsigned int lastArpCcSeq_ = 0;
+    unsigned int lastTrackCcSeq_ = 0;
+
+    // Reactive MIDI CC highlight: per-slot activity flash, set to 1.0f by
+    // timerCallback() when the matching engine CC sequence advances for the
+    // viewed channel/track, decayed *= 0.72f per 30 Hz tick (0 below 0.04f).
+    // UI thread only. Fixed-size arrays: no allocation in paint/timer paths.
+    float ccFlashSynth_[16]{};
+    float ccFlashArp_[8]{};
+    float ccFlashLfo_[16]{};
+    float ccFlashTrk_[8]{};
+    float ccFlashMaster_[16]{};
 
     // Per-channel TRACKS "NOTE" flash (independent across channels).
     uint32_t lastChNote_[16]{};
@@ -270,7 +295,7 @@ private:
         H_NONE = 0, H_CH, H_RX, H_MODULE, H_PAGE, H_USB, H_TAB, H_TRACK,
         H_PARAM, H_FX, H_MASTER, H_CCBANK, H_CCFOCUS, H_FLW, H_HELP, H_TRACKSELECT,
         H_MASTERPAGE, H_PRS, H_PRSLOAD, H_PRSSAVE, H_PRSDEL, H_IO, H_IOLOAD, H_PAL, H_MODAL_BG, H_DEVICE, H_MAP,
-        H_PP, H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
+        H_PP, H_DLYTYPE, H_REVTYPE, H_TRKFXTYPE, H_MASTERSND, H_REC, H_VIZ_MODE, H_VIZ_AUTO, H_VIZ_STAGE,
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
         H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO, H_STRATA_3D,
         H_CFG,

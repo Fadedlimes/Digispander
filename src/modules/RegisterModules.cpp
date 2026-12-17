@@ -16,6 +16,9 @@
 #include "strata/StrataModule.h"
 #include "stratim/StratimModule.h"
 #include "superwave/SuperWaveModule.h"
+#include "flute/FluteModule.h"
+#include "swarm/SwarmModule.h"
+#include "bowed/BowedModule.h"
 
 namespace expander {
 
@@ -33,6 +36,9 @@ void registerBuiltinModules() {
     registerModule("strata", [] { return std::unique_ptr<Module>(new StrataModule()); });
     registerModule("stratim", [] { return std::unique_ptr<Module>(new StratimModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
+    registerModule("flute", [] { return std::unique_ptr<Module>(new FluteModule()); });
+    registerModule("swarm", [] { return std::unique_ptr<Module>(new SwarmModule()); });
+    registerModule("bowed", [] { return std::unique_ptr<Module>(new BowedModule()); });
 }
 
 }  // namespace expander

@@ -49,7 +49,7 @@ add_library(expander_core STATIC
     src/core/Session.cpp
     src/fx/Compressor.cpp
     src/fx/Delay.cpp
-    src/fx/Drive.cpp
+    src/fx/TrackInsert.cpp
     src/fx/Eq.cpp
     src/fx/Reverb.cpp
     src/modules/RegisterModules.cpp
@@ -117,6 +117,9 @@ add_library(expander_core STATIC
     src/modules/md/MdMachines.cpp
     src/modules/md/MdVoiceRunner.cpp
     src/modules/superwave/SuperWaveModule.cpp
+    src/modules/flute/FluteModule.cpp
+    src/modules/swarm/SwarmModule.cpp
+    src/modules/bowed/BowedModule.cpp
     src/app/AudioEngine.cpp
     ${ROSIC_SOURCES}
 )
@@ -131,6 +134,9 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/rings
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/plaits
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/strata
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/flute
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/swarm
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/bowed
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
@@ -256,6 +262,10 @@ add_executable(expander_tests
     tests/test_lfo_guard.cpp
     tests/test_calibration.cpp
     tests/test_md_dsp.cpp
+    tests/test_fx_types.cpp
+    tests/test_flute.cpp
+    tests/test_swarm.cpp
+    tests/test_bowed.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp

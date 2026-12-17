@@ -9,7 +9,7 @@
 #include "Channel.h"
 #include "Module.h"
 #include "Eq.h"
-#include "Drive.h"
+#include "TrackInsert.h"
 #include "Delay.h"
 #include "Reverb.h"
 #include "Compressor.h"
@@ -95,6 +95,8 @@ public:
     void setTrackMid(int track, double db);
     void setTrackHigh(int track, double db);
     void setTrackDrive(int track, double amount);
+    void setTrackFxType(int track, int type);  // 0=SAT, 1=CRUSH, 2=FOLD
+    int trackFxType(int track) const;
     void setTrackSendDelay(int track, double s);
     void setTrackSendReverb(int track, double s);
 
@@ -104,10 +106,14 @@ public:
     void setDelayMix(double m);
     void setDelayDamping(double d);
     void setDelayPingPong(bool p);
+    void setDelayType(int type);   // 0=Clean, 1=Tape, 2=BBD
+    int delayType() const { return delay_.type(); }
     void setReverbSize(double s);
     void setReverbDecay(double d);
     void setReverbMix(double m);
     void setReverbDamping(double d);
+    void setReverbType(int type);  // 0=Hall, 1=Spring, 2=Plate
+    int reverbType() const { return reverb_.type(); }
     void setMasterThreshold(double db);
     void setMasterRatio(double r);
     void setMasterAttack(double ms);
@@ -161,8 +167,27 @@ public:
     unsigned int synthCcSeq() const { return synthCcSeq_.load(std::memory_order_relaxed); }
     int masterCcSlot() const { return masterCcSlot_.load(std::memory_order_relaxed); }
     unsigned int masterCcSeq() const { return masterCcSeq_.load(std::memory_order_relaxed); }
+    // Last ARP / TRK FX CC that actually applied (for editor CC-activity flash).
+    // Bumped only after pickup/LFO-lock/OOR gates pass -- same discipline as
+    // synthCcSeq_/lfoCcSeq_/masterCcSeq_ above. Relaxed atomics: audio thread
+    // stores, UI thread polls at 30 Hz.
+    int arpCcChannel() const { return arpCcChannel_.load(std::memory_order_relaxed); }
+    int arpCcSlot() const { return arpCcSlot_.load(std::memory_order_relaxed); }
+    unsigned int arpCcSeq() const { return arpCcSeq_.load(std::memory_order_relaxed); }
+    int trackCcTrack() const { return trackCcTrack_.load(std::memory_order_relaxed); }
+    int trackCcSlot() const { return trackCcSlot_.load(std::memory_order_relaxed); }
+    unsigned int trackCcSeq() const { return trackCcSeq_.load(std::memory_order_relaxed); }
     unsigned int pageFlipSeq() const { return pageFlipSeq_.load(std::memory_order_relaxed); }
     int lastCcNumber() const { return lastCcNumber_.load(std::memory_order_relaxed); }
+    // Send status helpers for MASTER tab visibility
+    float trackSendDelay(int track) const { return (track >= 0 && track < kNumTracks) ? tracks_[static_cast<size_t>(track)].sendDelay : 0.0f; }
+    float trackSendReverb(int track) const { return (track >= 0 && track < kNumTracks) ? tracks_[static_cast<size_t>(track)].sendReverb : 0.0f; }
+    bool anySendActive() const {
+        for (int i = 0; i < kNumTracks; ++i) {
+            if (tracks_[static_cast<size_t>(i)].sendDelay > 0.0f || tracks_[static_cast<size_t>(i)].sendReverb > 0.0f) return true;
+        }
+        return false;
+    }
     // Custom CC map (MIDI learn): bind `cc` to `slot` on `channel` (cc<0 = clear).
     void setSlotCc(int channel, int slot, int cc);
     int slotCc(int channel, int slot) const;
@@ -197,8 +222,10 @@ private:
         double pan = 0.0;
         double sendDelay = 0.0;
         double sendReverb = 0.0;
-        Eq eq;
-        Drive drive;
+        Eq eq;              // external Digitakt track audio (trackInputs[t])
+        TrackInsert insert; // slot-4 insert FX for external tracks (SAT/CRUSH/FOLD)
+        Eq synthEq;         // internal synth channels (channels_[t]) -- separate
+        TrackInsert synthInsert;  // state so the two paths never interleave
     };
 
     std::array<Channel, kNumChannels> channels_;
@@ -255,6 +282,12 @@ private:
     std::atomic<unsigned int> synthCcSeq_{0};
     std::atomic<int> masterCcSlot_{-1};
     std::atomic<unsigned int> masterCcSeq_{0};
+    std::atomic<int> arpCcChannel_{-1};
+    std::atomic<int> arpCcSlot_{-1};
+    std::atomic<unsigned int> arpCcSeq_{0};
+    std::atomic<int> trackCcTrack_{-1};
+    std::atomic<int> trackCcSlot_{-1};
+    std::atomic<unsigned int> trackCcSeq_{0};
     std::atomic<unsigned int> pageFlipSeq_{0};
     std::atomic<int> lastCcNumber_{-1};
     std::array<std::array<int, 16>, kNumChannels> ccMap_;

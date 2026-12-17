@@ -63,9 +63,14 @@ void AudioEngine::prepare(double sampleRate, int maxBlock) {
     }
     for (int i = 0; i < kNumTracks; ++i) {
         tracks_[static_cast<size_t>(i)].eq.prepare(sampleRate);
+        tracks_[static_cast<size_t>(i)].insert.prepare(sampleRate);
+        tracks_[static_cast<size_t>(i)].synthEq.prepare(sampleRate);
+        tracks_[static_cast<size_t>(i)].synthInsert.prepare(sampleRate);
     }
     delay_.prepare(sampleRate, maxBlock);
+    delay_.setWetOnly(true);
     reverb_.prepare(sampleRate);
+    reverb_.setWetOnly(true);
     master_.prepare(sampleRate);
 }
 
@@ -170,21 +175,36 @@ void AudioEngine::setTrackPan(int track, double p) {
 void AudioEngine::setTrackLow(int track, double db) {
     if (track < 0 || track >= kNumTracks) return;
     tracks_[static_cast<size_t>(track)].eq.setLow(db);
+    tracks_[static_cast<size_t>(track)].synthEq.setLow(db);
 }
 
 void AudioEngine::setTrackMid(int track, double db) {
     if (track < 0 || track >= kNumTracks) return;
     tracks_[static_cast<size_t>(track)].eq.setMid(db);
+    tracks_[static_cast<size_t>(track)].synthEq.setMid(db);
 }
 
 void AudioEngine::setTrackHigh(int track, double db) {
     if (track < 0 || track >= kNumTracks) return;
     tracks_[static_cast<size_t>(track)].eq.setHigh(db);
+    tracks_[static_cast<size_t>(track)].synthEq.setHigh(db);
 }
 
 void AudioEngine::setTrackDrive(int track, double amount) {
     if (track < 0 || track >= kNumTracks) return;
-    tracks_[static_cast<size_t>(track)].drive.setAmount(amount);
+    tracks_[static_cast<size_t>(track)].insert.setAmount(amount);
+    tracks_[static_cast<size_t>(track)].synthInsert.setAmount(amount);
+}
+
+void AudioEngine::setTrackFxType(int track, int type) {
+    if (track < 0 || track >= kNumTracks) return;
+    tracks_[static_cast<size_t>(track)].insert.setType(type);
+    tracks_[static_cast<size_t>(track)].synthInsert.setType(type);
+}
+
+int AudioEngine::trackFxType(int track) const {
+    if (track < 0 || track >= kNumTracks) return 0;
+    return tracks_[static_cast<size_t>(track)].insert.type();
 }
 
 void AudioEngine::setTrackSendDelay(int track, double s) {
@@ -206,10 +226,12 @@ void AudioEngine::setDelayFeedback(double f) { delay_.setFeedback(f); }
 void AudioEngine::setDelayMix(double m) { delay_.setMix(m); }
 void AudioEngine::setDelayDamping(double d) { delay_.setDamping(d); }
 void AudioEngine::setDelayPingPong(bool p) { delay_.setPingPong(p); }
+void AudioEngine::setDelayType(int type) { delay_.setType(type); }
 void AudioEngine::setReverbSize(double s) { reverb_.setSize(s); }
 void AudioEngine::setReverbDecay(double d) { reverb_.setDecay(d); }
 void AudioEngine::setReverbMix(double m) { reverb_.setMix(m); }
 void AudioEngine::setReverbDamping(double d) { reverb_.setDamping(d); }
+void AudioEngine::setReverbType(int type) { reverb_.setType(type); }
 void AudioEngine::setMasterThreshold(double db) { master_.setThreshold(db); }
 void AudioEngine::setMasterRatio(double r) { master_.setRatio(r); }
 void AudioEngine::setMasterAttack(double ms) { master_.setAttack(ms); }
@@ -301,7 +323,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         }
         trackPeak_[static_cast<size_t>(t)].store(peak, std::memory_order_relaxed);
         fx.eq.process(trackL_.data(), trackR_.data(), frames);
-        fx.drive.process(trackL_.data(), trackR_.data(), frames);
+        fx.insert.process(trackL_.data(), trackR_.data(), frames);
         const bool scBypass = (scSrc >= 1 && scSrc <= kNumTracks && (scSrc - 1) == t);
         for (int i = 0; i < frames; ++i) {
             const double l = trackL_[static_cast<size_t>(i)];
@@ -623,7 +645,9 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         float spk = 0.0f;
         for (int i = 0; i < frames; ++i) spk = std::max(spk, std::max(std::fabs(chanL_[static_cast<size_t>(i)]), std::fabs(chanR_[static_cast<size_t>(i)])));
         synthPeak_[static_cast<size_t>(c)].store(spk, std::memory_order_relaxed);
-        // Route synth output through this channel's TrackFx insert (gain/pan + EQ + drive).
+        // Route synth output through this channel's synth-side TrackFx chain
+        // (gain/pan + synthEq + synthInsert; never shares state with the
+        // external Digitakt track path above).
         TrackFx& cfx = tracks_[static_cast<size_t>(c)];
         {
             const double p = cfx.pan;
@@ -634,8 +658,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                 chanR_[static_cast<size_t>(i)] = static_cast<float>(chanR_[static_cast<size_t>(i)] * gr);
             }
         }
-        cfx.eq.process(chanL_.data(), chanR_.data(), frames);
-        cfx.drive.process(chanL_.data(), chanR_.data(), frames);
+        cfx.synthEq.process(chanL_.data(), chanR_.data(), frames);
+        cfx.synthInsert.process(chanL_.data(), chanR_.data(), frames);
         // Capture this channel's output if it is the selected sidechain source (CH1..16).
         if (scSrc >= 17 && scSrc - 17 == c) {
             for (int i = 0; i < frames; ++i)
@@ -1017,6 +1041,11 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
         arpMirror_[static_cast<size_t>(c)][static_cast<size_t>(slot)]
             .store(static_cast<float>(n), std::memory_order_relaxed);
         lastActiveChannel_.store(c, std::memory_order_relaxed);
+        // CC-activity telemetry for the editor flash (only reached when the
+        // CC applied: pickup-blocked/OOR CCs returned above, seq untouched).
+        arpCcChannel_.store(c, std::memory_order_relaxed);
+        arpCcSlot_.store(slot, std::memory_order_relaxed);
+        arpCcSeq_.fetch_add(1, std::memory_order_relaxed);
         if (verbose_) std::fprintf(stderr, "[cc] ARP ch=%d cc=%d slot=%d val=%.3f\n", c + 1, ev.a, slot, n);
         return;
     }
@@ -1087,6 +1116,13 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
             return;
         }
         applyTrackParam(slot, n);  // TRK FX: slot 0..7 (sets baseTrack_)
+        // CC-activity telemetry for the editor flash. This branch targets
+        // focusTrack_ (t above), NOT ev.channel: applyTrackParam() also acts
+        // on focusTrack_. Only reached when the CC applied (pickup-blocked,
+        // LFO-locked and slot>=8 CCs returned above, seq untouched).
+        trackCcTrack_.store(t, std::memory_order_relaxed);
+        trackCcSlot_.store(slot, std::memory_order_relaxed);
+        trackCcSeq_.fetch_add(1, std::memory_order_relaxed);
         if (verbose_) std::fprintf(stderr, "[cc] TRKFX cc=%d bank=%d slot=%d val=%.3f\n", ev.a, bank, slot, n);
     } else {
         float cur = masterMirror(slot);
@@ -1103,6 +1139,12 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
 void AudioEngine::reset() {
     for (int i = 0; i < kNumChannels; ++i) {
         channels_[static_cast<size_t>(i)].reset();
+    }
+    for (int i = 0; i < kNumTracks; ++i) {
+        tracks_[static_cast<size_t>(i)].eq.reset();
+        tracks_[static_cast<size_t>(i)].insert.reset();
+        tracks_[static_cast<size_t>(i)].synthEq.reset();
+        tracks_[static_cast<size_t>(i)].synthInsert.reset();
     }
     delay_.reset();
     reverb_.reset();
@@ -1192,7 +1234,10 @@ void AudioEngine::syncToSession(Session& s) const {
         n = g(5); if (n >= 0.0f) s.trackSendDelay[static_cast<size_t>(t)] = n;
         n = g(6); if (n >= 0.0f) s.trackSendReverb[static_cast<size_t>(t)] = n;
         n = g(7); if (n >= 0.0f) s.trackPan[static_cast<size_t>(t)] = n * 2.0 - 1.0;
+        s.trackFxType[static_cast<size_t>(t)] = trackFxType(t);
     }
+    s.delayType = delayType();
+    s.reverbType = reverbType();
     auto m = [&](int slot) { return masterMirror_[static_cast<size_t>(slot)].load(std::memory_order_relaxed); };
     float n;
     n = m(0); if (n >= 0.0f) s.delayDivision = kDelayDivisions[choiceIndex(12, n)].beats;

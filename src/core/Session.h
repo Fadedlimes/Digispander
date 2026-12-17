@@ -32,6 +32,7 @@ struct Session {
     std::array<double, kNumTracks> trackDrive{};
     std::array<double, kNumTracks> trackSendDelay{};
     std::array<double, kNumTracks> trackSendReverb{};
+    std::array<int, kNumTracks> trackFxType{};  // per-track insert: 0=SAT,1=CRUSH,2=FOLD
 
     double delayBpm = 120.0;
     double delayDivision = 0.5;
@@ -39,10 +40,12 @@ struct Session {
     double delayFeedback = 0.35;
     double delayDamping = 0.4;
     double delayMix = 0.3;
+    int delayType = 0;  // 0=Clean,1=Tape,2=BBD
     double reverbSize = 0.75;
     double reverbDecay = 0.75;
     double reverbDamping = 0.4;
     double reverbMix = 0.25;
+    int reverbType = 0;  // 0=Hall,1=Spring,2=Plate
     double masterThreshold = -18.0;
     double masterRatio = 4.0;
     double masterAttack = 10.0;

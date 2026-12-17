@@ -81,16 +81,19 @@ void Session::reset() {
     trackDrive.fill(0.0);
     trackSendDelay.fill(0.0);
     trackSendReverb.fill(0.0);
+    trackFxType.fill(0);
 
     delayBpm = 120.0;
     delayDivision = 0.5;
     delayFeedback = 0.35;
     delayDamping = 0.4;
     delayMix = 0.3;
+    delayType = 0;
     reverbSize = 0.75;
     reverbDecay = 0.75;
     reverbDamping = 0.4;
     reverbMix = 0.25;
+    reverbType = 0;
 }
 
 }  // namespace expander

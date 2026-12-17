@@ -213,6 +213,40 @@ void ExpanderEditor::handleHit(int action, int arg) {
             break;
         case H_MASTERPAGE: masterPage_ ^= 1; break;
         case H_PP: session_.delayPingPong = !session_.delayPingPong; engine_.setDelayPingPong(session_.delayPingPong); break;
+        case H_DLYTYPE: {
+            const int t = (std::clamp(session_.delayType, 0, 2) + 1) % 3;
+            session_.delayType = t; engine_.setDelayType(t);
+            break;
+        }
+        case H_REVTYPE: {
+            const int t = (std::clamp(session_.reverbType, 0, 2) + 1) % 3;
+            session_.reverbType = t; engine_.setReverbType(t);
+            break;
+        }
+        case H_TRKFXTYPE: {
+            const int cur = std::clamp(session_.trackFxType[static_cast<size_t>(selectedTrack_)], 0, 2);
+            const int t = (cur + 1) % 3;
+            session_.trackFxType[static_cast<size_t>(selectedTrack_)] = t;
+            engine_.setTrackFxType(selectedTrack_, t);
+            break;
+        }
+        case H_MASTERSND: {
+            const int t = selectedTrack_;
+            const float dly = engine_.trackSendDelay(t);
+            const float rev = engine_.trackSendReverb(t);
+            if (dly <= 0.0f && rev <= 0.0f) {
+                // Quick-enable: set both sends to 35% on selected track
+                engine_.setTrackSendDelay(t, 0.35);
+                engine_.setTrackSendReverb(t, 0.35);
+                session_.trackSendDelay[static_cast<size_t>(t)] = 0.35;
+                session_.trackSendReverb[static_cast<size_t>(t)] = 0.35;
+            } else {
+                // Jump to TRK FX tab for fine tweaking
+                tab_ = 4;
+                repaint();
+            }
+            break;
+        }
         case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
         case H_PRSLOAD: loadPresetAt(arg); break;
         case H_PRSSAVE: presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); break;
@@ -1349,10 +1383,20 @@ void ExpanderEditor::drawChoicePopup() {
     rect(px, py, pw, ph);
     addHit(0, 0, kVW, kVH, H_POPUP, 0);  // backdrop: click outside closes
     const int cols = choicePopup_.cols, colW = choicePopup_.colW, rowH = choicePopup_.rowH;
+    const int rows = (choicePopup_.numItems + cols - 1) / cols;
+    // Full grid dividers across the whole popup (every interior column and
+    // row line spans ph/pw), so partial last rows (e.g. 15 items in 4 cols)
+    // keep complete cell borders instead of missing/unboxed trailing cells.
+    for (int c = 1; c < cols; ++c) vline(px + c * colW, py, ph);
+    for (int r = 1; r < rows; ++r) hline(px, py + r * rowH, pw);
+    // Clear unused trailing cells (borders come from the dividers above).
+    for (int i = choicePopup_.numItems; i < rows * cols; ++i) {
+        const int ix = px + (i % cols) * colW, iy = py + (i / cols) * rowH;
+        clearBox(ix + 1, iy + 1, colW - 2, rowH - 2);
+    }
     for (int i = 0; i < choicePopup_.numItems; ++i) {
         const int r = i / cols, c = i % cols;
         const int ix = px + c * colW, iy = py + r * rowH;
-        vline(ix, iy, rowH); hline(ix, iy, colW);
         const bool hov = (i == choicePopup_.hoverIdx) || (choicePopup_.hoverIdx < 0 && i == choicePopup_.selectedIdx);
         const bool self = (i == choicePopup_.selectedIdx);
         if (hov) {
@@ -1502,6 +1546,22 @@ void ExpanderEditor::present(juce::Graphics& g) {
 void ExpanderEditor::timerCallback() {
     noteFlash_ *= 0.7f;
     for (int i = 0; i < 16; ++i) chNoteFlash_[i] *= 0.7f;
+    // Reactive CC flash decay (30 Hz tick; repaint() at the end of this
+    // function redraws every tick, so a live flash animates smoothly).
+    // Fresh CCs below re-set their slot to 1.0f after this decay.
+    {
+        auto decayFlash = [](float* a, int n) {
+            for (int i = 0; i < n; ++i) {
+                a[i] *= 0.72f;
+                if (a[i] < 0.04f) a[i] = 0.0f;
+            }
+        };
+        decayFlash(ccFlashSynth_, 16);
+        decayFlash(ccFlashArp_, 8);
+        decayFlash(ccFlashLfo_, 16);
+        decayFlash(ccFlashTrk_, 8);
+        decayFlash(ccFlashMaster_, 16);
+    }
     // Persist UI focus (tab / channel / track) for the next session.
     session_.activeTab = tab_;
     session_.selectedChannel = selectedChannel_;
@@ -1524,7 +1584,7 @@ void ExpanderEditor::timerCallback() {
     // LFO tab CC auto-page flip (channel-scoped: another channel's LFO CC
     // must never flip the page of the channel being viewed).
     const uint32_t lseq = engine_.lfoCcSeq();
-    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
+    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (ch == selectedChannel_ && s >= 0 && s < 16) ccFlashLfo_[s] = 1.0f; if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
     // Visualizer: drain engine taps and advance simulation at 30 Hz (never in paint).
     {
         VizNoteEvent notes[64];
@@ -1561,6 +1621,7 @@ void ExpanderEditor::timerCallback() {
         lastSynthCcSeq_ = seq;
         const int ch = engine_.synthCcChannel();
         const int slot = engine_.synthCcSlot();
+        if (ch == selectedChannel_ && slot >= 0 && slot < 16) ccFlashSynth_[slot] = 1.0f;
         if (!modalOpen && tab_ == 1 && ch == selectedChannel_ && slot >= 0 && slot < 16)
             page_ = (slot < 8) ? 0 : 1;  // SYNTH A/B auto-switch (never on the ARP tab)
     }
@@ -1569,7 +1630,26 @@ void ExpanderEditor::timerCallback() {
     if (mseq != lastMasterCcSeq_) {
         lastMasterCcSeq_ = mseq;
         const int slot = engine_.masterCcSlot();
+        if (slot >= 0 && slot < 16) ccFlashMaster_[slot] = 1.0f;
         if (!modalOpen && tab_ == 5 && slot >= 0 && slot < 16) masterPage_ = (slot < 8) ? 0 : 1;
+    }
+    // Reactive CC flash: ARP (channel-scoped, like SYNTH/LFO above).
+    const unsigned int aseq = engine_.arpCcSeq();
+    if (aseq != lastArpCcSeq_) {
+        lastArpCcSeq_ = aseq;
+        const int ch = engine_.arpCcChannel();
+        const int slot = engine_.arpCcSlot();
+        if (ch == selectedChannel_ && slot >= 0 && slot < 8) ccFlashArp_[slot] = 1.0f;
+    }
+    // Reactive CC flash: TRK FX (track-scoped). The engine records the track
+    // its TRK FX branch acted on (focusTrack_); the TRK FX tab displays
+    // selectedTrack_, which this editor keeps synced via setFocusTrack().
+    const unsigned int tseq = engine_.trackCcSeq();
+    if (tseq != lastTrackCcSeq_) {
+        lastTrackCcSeq_ = tseq;
+        const int trk = engine_.trackCcTrack();
+        const int slot = engine_.trackCcSlot();
+        if (trk == selectedTrack_ && slot >= 0 && slot < 8) ccFlashTrk_[slot] = 1.0f;
     }
     if (flw_) {
         const int c = engine_.lastActiveChannel();
@@ -1595,6 +1675,35 @@ void ExpanderEditor::timerCallback() {
         }
     }
     repaint();
+}
+
+// 1-bit CC-activity highlight for one parameter cell (flash > 0.04f):
+// ONLY the crisp 4 px outer corner L-brackets, 2 px outside the widget
+// box -- drawCcFlash on standard 4x2 grids (widget at (x, y+12, 108x60)),
+// drawCcFlashStrata on strataPageA 2x4 cells (widget at (cx, cy+10, 110x32)).
+// All drawing via px/hline/vline (bounds-checked in px()).
+void ExpanderEditor::drawCcFlash(float flash, int x, int y) {
+    if (flash <= 0.04f) return;
+    // 4 px L-brackets 2 px outside the (x, y+12, 108x60) widget box:
+    // corners at (x-2, y+10) .. (x+109, y+73). x ranges 6..360 on the 4x2
+    // grids, so the left bracket column stays at >= 4 (inside the canvas);
+    // px()/hline()/vline() are bounds-checked regardless.
+    hline(x - 2, y + 10, 4);       vline(x - 2, y + 10, 4);        // TL
+    hline(x + 106, y + 10, 4);     vline(x + 109, y + 10, 4);      // TR
+    hline(x - 2, y + 73, 4);       vline(x - 2, y + 70, 4);        // BL
+    hline(x + 106, y + 73, 4);     vline(x + 109, y + 70, 4);      // BR
+}
+
+void ExpanderEditor::drawCcFlashStrata(float flash, int cx, int cy) {
+    if (flash <= 0.04f) return;
+    // 4 px L-brackets 2 px outside the (cx, cy+10, 110x32) widget box:
+    // corners at (cx-2, cy+8) .. (cx+111, cy+43). cx is 6 or 122 on
+    // strataPageA, so brackets stay in-canvas (and clear of the viz box
+    // at x=242); px()/hline()/vline() are bounds-checked regardless.
+    hline(cx - 2, cy + 8, 4);      vline(cx - 2, cy + 8, 4);       // TL
+    hline(cx + 108, cy + 8, 4);    vline(cx + 111, cy + 8, 4);     // TR
+    hline(cx - 2, cy + 43, 4);     vline(cx - 2, cy + 40, 4);      // BL
+    hline(cx + 108, cy + 43, 4);   vline(cx + 111, cy + 40, 4);    // BR
 }
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {

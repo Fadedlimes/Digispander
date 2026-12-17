@@ -15,6 +15,12 @@ void Eq::prepare(double sampleRate) {
     highL_.reset(); highR_.reset();
 }
 
+void Eq::reset() {
+    lowL_.reset(); lowR_.reset();
+    midL_.reset(); midR_.reset();
+    highL_.reset(); highR_.reset();
+}
+
 void Eq::setLow(double gainDb) {
     if (gainDb == low_) return;
     low_ = gainDb;

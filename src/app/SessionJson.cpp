@@ -79,6 +79,11 @@ juce::var SessionJson::toVar(const Session& s) {
     setArr("trackDrive", s.trackDrive);
     setArr("trackSendDelay", s.trackSendDelay);
     setArr("trackSendReverb", s.trackSendReverb);
+    {
+        juce::Array<juce::var> tf;
+        for (int v : s.trackFxType) tf.add(v);
+        obj->setProperty("trackFxType", juce::var(tf));
+    }
 
     obj->setProperty("delayBpm", s.delayBpm);
     obj->setProperty("delayDivision", s.delayDivision);
@@ -86,10 +91,12 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("delayFeedback", s.delayFeedback);
     obj->setProperty("delayDamping", s.delayDamping);
     obj->setProperty("delayMix", s.delayMix);
+    obj->setProperty("delayType", s.delayType);
     obj->setProperty("reverbSize", s.reverbSize);
     obj->setProperty("reverbDecay", s.reverbDecay);
     obj->setProperty("reverbDamping", s.reverbDamping);
     obj->setProperty("reverbMix", s.reverbMix);
+    obj->setProperty("reverbType", s.reverbType);
     obj->setProperty("masterThreshold", s.masterThreshold);
     obj->setProperty("masterRatio", s.masterRatio);
     obj->setProperty("masterAttack", s.masterAttack);
@@ -213,6 +220,15 @@ Session SessionJson::fromVar(const juce::var& v) {
     getArr("trackDrive", s.trackDrive);
     getArr("trackSendDelay", s.trackSendDelay);
     getArr("trackSendReverb", s.trackSendReverb);
+    if (obj->hasProperty("trackFxType")) {
+        const auto* arr = obj->getProperty("trackFxType").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < kNumTracks && i < arr->size(); ++i) {
+                int v = (*arr)[i];
+                s.trackFxType[static_cast<size_t>(i)] = std::clamp(v, 0, 2);
+            }
+        }
+    }
 
     auto getD = [&](const char* key, double& d) {
         if (obj->hasProperty(key)) d = obj->getProperty(key);
@@ -223,10 +239,12 @@ Session SessionJson::fromVar(const juce::var& v) {
     getD("delayFeedback", s.delayFeedback);
     getD("delayDamping", s.delayDamping);
     getD("delayMix", s.delayMix);
+    if (obj->hasProperty("delayType")) { int v = obj->getProperty("delayType"); s.delayType = std::clamp(v, 0, 2); }
     getD("reverbSize", s.reverbSize);
     getD("reverbDecay", s.reverbDecay);
     getD("reverbDamping", s.reverbDamping);
     getD("reverbMix", s.reverbMix);
+    if (obj->hasProperty("reverbType")) { int v = obj->getProperty("reverbType"); s.reverbType = std::clamp(v, 0, 2); }
     getD("masterThreshold", s.masterThreshold);
     getD("masterRatio", s.masterRatio);
     getD("masterAttack", s.masterAttack);

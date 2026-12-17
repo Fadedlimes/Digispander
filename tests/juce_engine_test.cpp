@@ -710,7 +710,7 @@ int main() {
     }
     // (d) dropdown lists 9 modules (already dynamic via moduleIds size)
     {
-        CHECK(moduleIds().size() == 13);
+        CHECK(moduleIds().size() == 16);
     }
 
     // ---- rings (RingsModule) ----
@@ -1097,6 +1097,185 @@ int main() {
             for (float v : oL) if (std::fabs(v) > 1e-6f) any = true;
             CHECK(any);
         }
+
+    // ---- Reactive CC flash: engine seqs -> editor 30 Hz flash ----
+    {
+        struct CcFlashStubAudio : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        } audio;
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setCcPickup(false);
+        eng.setModule(0, createModule("tb303"));
+        eng.setModule(1, createModule("tb303"));
+        eng.setMidiRx(0);
+        eng.setCcBank(1);   // CC 70-85
+        eng.setCcFocus(1);  // SCREEN
+        Session sess;
+        sess.reset();
+        sess.selectedTrack = 2;  // editor ctor: selectedTrack_=2, setFocusTrack(2)
+        sess.channelModule[0] = "tb303";
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+        std::vector<float> in(static_cast<size_t>(256) * 32, 0.0f);
+        std::vector<float> oL(256), oR(256), uL(256), uR(256);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i) ptrs[i] = in.data() + static_cast<size_t>(i) * 256;
+        auto renderCc = [&](int ch, int a, int b) {
+            MidiEvent ev{};
+            ev.type = MidiEvent::CC; ev.channel = ch; ev.a = a; ev.b = b;
+            eng.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+        };
+
+        // SYNTH (UI tab 1 -> engine tab 0)
+        ed.debugConfigure(1, 0, 0, 0, "tb303");
+        renderCc(0, 70, 100);
+        CHECK(eng.synthCcSeq() >= 1);
+        CHECK(eng.synthCcChannel() == 0);
+        CHECK(eng.synthCcSlot() == 0);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashSynth(0) - 1.0f) < 1e-6f);
+        ed.paint(g);
+        ed.debugTimerTick();  // pure decay tick: 1.0 * 0.72
+        CHECK(std::fabs(ed.debugCcFlashSynth(0) - 0.72f) < 1e-4f);
+        ed.paint(g);
+        for (int i = 0; i < 16; ++i) ed.debugTimerTick();  // decay fully to 0
+        CHECK(ed.debugCcFlashSynth(0) == 0.0f);
+        // Channel mismatch: CC on ch1 while viewing ch0 -> no SYNTH flash.
+        renderCc(1, 70, 100);
+        CHECK(eng.synthCcChannel() == 1);
+        ed.debugTimerTick();
+        CHECK(ed.debugCcFlashSynth(0) == 0.0f);
+        ed.paint(g);
+
+        // ARP (UI tab 2 -> engine tab 1)
+        ed.debugConfigure(2, 0, 0, 0, "tb303");
+        renderCc(0, 73, 64);  // slot 3
+        CHECK(eng.arpCcSeq() >= 1);
+        CHECK(eng.arpCcChannel() == 0);
+        CHECK(eng.arpCcSlot() == 3);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashArp(3) - 1.0f) < 1e-6f);
+        ed.paint(g);
+
+        // LFO (UI tab 3 -> engine tab 4)
+        ed.debugConfigure(3, 0, 0, 0, "tb303");
+        renderCc(0, 71, 64);  // slot 1
+        CHECK(eng.lfoCcSeq() >= 1);
+        CHECK(eng.lfoCcChannel() == 0);
+        CHECK(eng.lfoCcSlot() == 1);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashLfo(1) - 1.0f) < 1e-6f);
+        ed.paint(g);
+
+        // TRK FX (UI tab 4 -> engine tab 2): engine acts on focusTrack_
+        // (= editor selectedTrack_ = 2), NOT ev.channel.
+        ed.debugConfigure(4, 0, 0, 0, "");
+        CHECK(eng.focusTrack() == 2);
+        renderCc(7, 72, 90);  // slot 2, ev.channel deliberately != track
+        CHECK(eng.trackCcSeq() >= 1);
+        CHECK(eng.trackCcTrack() == 2);
+        CHECK(eng.trackCcSlot() == 2);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashTrk(2) - 1.0f) < 1e-6f);
+        ed.paint(g);
+
+        // MASTER (UI tab 5 -> engine tab 3)
+        ed.debugConfigure(5, 0, 0, 0, "");
+        renderCc(0, 85, 64);  // slot 15
+        CHECK(eng.masterCcSeq() >= 1);
+        CHECK(eng.masterCcSlot() == 15);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashMaster(15) - 1.0f) < 1e-6f);
+        ed.paint(g);
+
+        // strataPageA flash path (UI tab 1, page 0, strata)
+        ed.debugConfigure(1, 0, 0, 0, "strata");
+        renderCc(0, 70, 100);
+        ed.debugTimerTick();
+        CHECK(std::fabs(ed.debugCcFlashSynth(0) - 1.0f) < 1e-6f);
+        ed.paint(g);
+
+        // 30 Hz soak: many ticks + paints on every tab; flashes decay to 0,
+        // framebuffer stays canvas-sized (bracket/bar drawing is in-bounds).
+        for (int i = 0; i < 40; ++i) ed.debugTimerTick();
+        CHECK(ed.debugCcFlashSynth(0) == 0.0f);
+        CHECK(ed.debugCcFlashArp(3) == 0.0f);
+        CHECK(ed.debugCcFlashLfo(1) == 0.0f);
+        CHECK(ed.debugCcFlashTrk(2) == 0.0f);
+        CHECK(ed.debugCcFlashMaster(15) == 0.0f);
+        for (int tab = 0; tab < 6; ++tab) {
+            ed.debugConfigure(tab, 0, 0, 0, "");
+            ed.paint(g);
+            ed.debugTimerTick();
+            ed.paint(g);
+        }
+        CHECK(ed.debugFb().size() == static_cast<size_t>(480 * 456));
+    }
+
+    // ---- SessionJson: FX type selectors round-trip + defaults/clamp ----
+    {
+        Session s;
+        s.reset();
+        s.delayType = 2;
+        s.reverbType = 1;
+        for (int i = 0; i < kNumTracks; ++i) s.trackFxType[static_cast<size_t>(i)] = i % 3;
+        Session back = SessionJson::fromVar(SessionJson::toVar(s));
+        CHECK(back.delayType == 2);
+        CHECK(back.reverbType == 1);
+        for (int i = 0; i < kNumTracks; ++i) CHECK(back.trackFxType[static_cast<size_t>(i)] == i % 3);
+
+        // Missing keys (pre-feature session files) default to 0.
+        juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+        Session legacy = SessionJson::fromVar(juce::var(obj.get()));
+        CHECK(legacy.delayType == 0);
+        CHECK(legacy.reverbType == 0);
+        for (int i = 0; i < kNumTracks; ++i) CHECK(legacy.trackFxType[static_cast<size_t>(i)] == 0);
+
+        // Out-of-range values clamp to 0..2.
+        juce::DynamicObject::Ptr obj2 = new juce::DynamicObject();
+        obj2->setProperty("delayType", 7);
+        obj2->setProperty("reverbType", -3);
+        juce::Array<juce::var> tf;
+        tf.add(9); tf.add(-1); tf.add(2);
+        obj2->setProperty("trackFxType", juce::var(tf));
+        Session clamped = SessionJson::fromVar(juce::var(obj2.get()));
+        CHECK(clamped.delayType == 2);
+        CHECK(clamped.reverbType == 0);
+        CHECK(clamped.trackFxType[0] == 2);
+        CHECK(clamped.trackFxType[1] == 0);
+        CHECK(clamped.trackFxType[2] == 2);
+        CHECK(clamped.trackFxType[3] == 0);
+
+        // Engine setters/getters + syncToSession write-back.
+        AudioEngine eng2;
+        eng2.prepare(48000.0, 256);
+        eng2.setDelayType(99);
+        CHECK(eng2.delayType() == 2);
+        eng2.setReverbType(1);
+        CHECK(eng2.reverbType() == 1);
+        eng2.setTrackFxType(3, 2);
+        CHECK(eng2.trackFxType(3) == 2);
+        CHECK(eng2.trackFxType(99) == 0);
+        Session out;
+        out.reset();
+        eng2.syncToSession(out);
+        CHECK(out.delayType == 2);
+        CHECK(out.reverbType == 1);
+        CHECK(out.trackFxType[3] == 2);
+    }
+
 #if (defined(__unix__) && !defined(__APPLE__))
         // Real backend: startup must prepare >= 8192 frames of headroom so a
         // 2048-frame PipeWire quantum can never hit AudioEngine's guard.

@@ -87,6 +87,7 @@ for (int i = 0; i < 16; ++i) {
             (session_.trackPan[static_cast<size_t>(t)] + 1.0) / 2.0,
         };
         for (int slot = 0; slot < 8; ++slot) engine_.setTrackFxParam(slot, tv[slot]);
+        engine_.setTrackFxType(t, session_.trackFxType[static_cast<size_t>(t)]);
     }
     engine_.setFocusTrack(0);
 
@@ -96,10 +97,12 @@ for (int i = 0; i < 16; ++i) {
     engine_.setDelayFeedback(session_.delayFeedback);
     engine_.setDelayDamping(session_.delayDamping);
     engine_.setDelayMix(session_.delayMix);
+    engine_.setDelayType(session_.delayType);
     engine_.setReverbSize(session_.reverbSize);
     engine_.setReverbDecay(session_.reverbDecay);
     engine_.setReverbDamping(session_.reverbDamping);
     engine_.setReverbMix(session_.reverbMix);
+    engine_.setReverbType(session_.reverbType);
     engine_.setMasterThreshold(session_.masterThreshold);
     engine_.setMasterRatio(session_.masterRatio);
     engine_.setMasterAttack(session_.masterAttack);
