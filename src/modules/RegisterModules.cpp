@@ -18,7 +18,7 @@
 #include "superwave/SuperWaveModule.h"
 #include "flute/FluteModule.h"
 #include "swarm/SwarmModule.h"
-#include "bowed/BowedModule.h"
+#include "sublab/SublabModule.h"
 
 namespace expander {
 
@@ -38,7 +38,7 @@ void registerBuiltinModules() {
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
     registerModule("flute", [] { return std::unique_ptr<Module>(new FluteModule()); });
     registerModule("swarm", [] { return std::unique_ptr<Module>(new SwarmModule()); });
-    registerModule("bowed", [] { return std::unique_ptr<Module>(new BowedModule()); });
+    registerModule("sublab", [] { return std::unique_ptr<Module>(new SublabModule()); });
 }
 
 }  // namespace expander

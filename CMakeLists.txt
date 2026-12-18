@@ -119,7 +119,7 @@ add_library(expander_core STATIC
     src/modules/superwave/SuperWaveModule.cpp
     src/modules/flute/FluteModule.cpp
     src/modules/swarm/SwarmModule.cpp
-    src/modules/bowed/BowedModule.cpp
+    src/modules/sublab/SublabModule.cpp
     src/app/AudioEngine.cpp
     ${ROSIC_SOURCES}
 )
@@ -136,7 +136,7 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/strata
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/flute
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/swarm
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/bowed
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/sublab
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/lib
@@ -265,7 +265,7 @@ add_executable(expander_tests
     tests/test_fx_types.cpp
     tests/test_flute.cpp
     tests/test_swarm.cpp
-    tests/test_bowed.cpp
+    tests/test_sublab.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp

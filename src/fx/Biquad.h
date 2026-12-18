@@ -102,6 +102,16 @@ struct Biquad {
         a2 = (1.0 - alpha) / a0;
     }
 
+    // First-order allpass: H(z) = (g + z^-1) / (1 + g*z^-1), unity magnitude.
+    void setAllpass(double g) {
+        g = std::clamp(g, -0.999, 0.999);
+        b0 = g;
+        b1 = 1.0;
+        b2 = 0.0;
+        a1 = g;
+        a2 = 0.0;
+    }
+
     double process(double x) {
         // NaN/Inf guard: never let a non-finite state poison the bus.
         if (!std::isfinite(x)) {
