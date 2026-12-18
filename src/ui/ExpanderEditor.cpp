@@ -173,11 +173,11 @@ void ExpanderEditor::addHit(int x, int y, int w, int h, int action, int arg) {
 
 void ExpanderEditor::handleHit(int action, int arg) {
     switch (action) {
-        case H_CH: selectedChannel_ = arg; lastFlwChannel_ = -1; break;
+        case H_CH: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); lastFlwChannel_ = -1; break;
         case H_RX: midiRx_ = (midiRx_ + 1) % 17; engine_.setMidiRx(midiRx_); break;  // 0..16
         case H_TAB: tab_ = arg; engine_.setActiveTab(uiTabToEngineTab(tab_)); break;
         case H_TRACK: selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); break;
-        case H_TRACKSELECT: selectedChannel_ = arg; tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
+        case H_TRACKSELECT: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
         case H_MODULE: {
             auto ids = moduleIds();
             if (ids.empty()) break;
@@ -231,20 +231,24 @@ void ExpanderEditor::handleHit(int action, int arg) {
             break;
         }
         case H_MASTERSND: {
-            const int t = selectedTrack_;
-            const float dly = engine_.trackSendDelay(t);
-            const float rev = engine_.trackSendReverb(t);
+            const int ch = selectedChannel_;
+            const float dly = engine_.trackSendDelay(ch);
+            const float rev = engine_.trackSendReverb(ch);
             if (dly <= 0.0f && rev <= 0.0f) {
-                // Quick-enable: set both sends to 35% on selected track
-                engine_.setTrackSendDelay(t, 0.35);
-                engine_.setTrackSendReverb(t, 0.35);
-                session_.trackSendDelay[static_cast<size_t>(t)] = 0.35;
-                session_.trackSendReverb[static_cast<size_t>(t)] = 0.35;
+                // Quick-enable: set sends to 35% on current channel and track
+                engine_.setTrackSendDelay(ch, 0.35);
+                engine_.setTrackSendReverb(ch, 0.35);
+                session_.trackSendDelay[static_cast<size_t>(ch)] = 0.35;
+                session_.trackSendReverb[static_cast<size_t>(ch)] = 0.35;
+                selectedTrack_ = ch;
+                engine_.setFocusTrack(ch);
             } else {
-                // Jump to TRK FX tab for fine tweaking
+                selectedTrack_ = ch;
+                engine_.setFocusTrack(ch);
                 tab_ = 4;
-                repaint();
+                engine_.setActiveTab(uiTabToEngineTab(tab_));
             }
+            repaint();
             break;
         }
         case H_PRS: if (presetBrowser_) closePresetBrowser(); else openPresetBrowser(); break;
@@ -1655,6 +1659,8 @@ void ExpanderEditor::timerCallback() {
         const int c = engine_.lastActiveChannel();
         if (c >= 0 && c != lastFlwChannel_ && c < session_.profile.activeChannels) {
             selectedChannel_ = c;
+            selectedTrack_ = c;
+            engine_.setFocusTrack(selectedTrack_);
             lastFlwChannel_ = c;
         }
     }
@@ -2208,6 +2214,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                     px(cx + 46, cy + 55); px(cx + 45, cy + 56); px(cx + 46, cy + 57);
                     px(cx + 63, cy + 55); px(cx + 64, cy + 56); px(cx + 63, cy + 57);
                 }
+                drawCcFlashStrata(ccFlashSynth_[idx], cx, cy);
                 addHit(cx, cy + 10, 110, 32, H_PARAM, idx);
             }
         } else if (page_ != 2) {
@@ -2252,6 +2259,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
                 px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
             }
+            drawCcFlash(ccFlashSynth_[idx], x, y);
             addHit(x, y + 12, 108, 60, H_PARAM, idx);
         }
 } else {
@@ -2420,6 +2428,7 @@ const int pc = pageCount();
                     px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
                     px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
                 }
+                drawCcFlash(ccFlashArp_[i], x, y);
                 addHit(x, y + 12, 108, 60, H_PARAM, i);
             }
         }
@@ -2491,6 +2500,7 @@ const int pc = pageCount();
                 px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
                 px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
             }
+            drawCcFlash(ccFlashLfo_[base + i], x, y);
             addHit(x, y + 12, 108, 60, H_LFO, base + i);
         }
         for (int p = 0; p < 2; ++p) {
@@ -2501,7 +2511,9 @@ const int pc = pageCount();
             addHit(pipx, py0, 15, 15, H_PAGE, 0);
         }
     } else if (tab_ == 4) {
-        const char* names[8] = {"LVL", "LOW", "MID", "HI", "DRV", "DLY", "REV", "PAN"};
+        static const char* insSlotLabels[3] = {"DRV", "CRSH", "FOLD"};
+        const int insT = std::clamp(engine_.trackFxType(selectedTrack_), 0, 2);
+        const char* names[8] = {"LVL", "LOW", "MID", "HI", insSlotLabels[insT], "DLY", "REV", "PAN"};
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
             const int x = 6 + col * 118;
@@ -2533,8 +2545,17 @@ const int pc = pageCount();
                 px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
                 px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
             }
+            drawCcFlash(ccFlashTrk_[i], x, y);
             addHit(x, y + 12, 108, 60, H_FX, i);
         }
+        static const char* insPill[3] = {"SAT", "CRSH", "FOLD"};
+        rect(6, 322, 84, 14);
+        text(10, 325, juce::String("[INS:") + insPill[insT] + "]");
+        addHit(6, 322, 84, 14, H_TRKFXTYPE, 0);
+        const int nTrk = std::max(1, session_.profile.activeChannels);
+        rect(96, 322, 72, 14);
+        text(100, 325, "[TRK:T" + juce::String(selectedTrack_ + 1) + "]");
+        addHit(96, 322, 72, 14, H_TRACK, (selectedTrack_ + 1) % nTrk);
     } else {
         const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMIX", "DLYDAMP", "REVDEC", "REVDAMP"};
         const char* namesB[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
@@ -2607,21 +2628,60 @@ const int pc = pageCount();
                 px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
                 px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
             }
+            drawCcFlash(ccFlashMaster_[base + i], x, y);
             addHit(x, y + 12, 108, 60, H_MASTER, base + i);
         }
+        // Master page blips [A]/[B] sit in the vertical gap between row-2
+        // value labels (~244) and the bottom pills (y=322), centered around
+        // x=222..254 so they never collide with any y=322 pill.
         for (int p = 0; p < 2; ++p) {
             const int px0 = 222 + p * 18;
-            const int py0 = 322;
+            const int py0 = 303;
             if (p == masterPage_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
             else rect(px0 + 1, py0 + 1, 11, 11);
             addHit(px0, py0, 15, 15, H_MASTERPAGE, 0);
         }
-        // PP/ST toggle pill (only Page A)
+        // Master Page A pills: DLYTYPE, REVTYPE, Send status, and PP/ST
+        // Re-distributed across the 480 px canvas at y=322 with balanced gaps,
+        // now that the [A]/[B] blips live at y=303.
         if (masterPage_ == 0) {
-            const int px = 414, py = 322;
-            rect(px, py, 60, 14);
-            text(px + 4, py + 3, session_.delayPingPong ? "DLY:PP" : "DLY:ST");
-            addHit(px, py, 60, 14, H_PP, 0);
+            static const char* dlyLabels[3] = {"CLN", "TAPE", "BBD"};
+            static const char* revLabels[3] = {"HALL", "SPRG", "PLAT"};
+            const int dt = std::clamp(engine_.delayType(), 0, 2);
+            const int rt = std::clamp(engine_.reverbType(), 0, 2);
+
+            // y=322 row across 480 px canvas:
+            // [DLY:..] x=4..96     [REV:..] x=104..196     DLY:PP x=204..268
+            // CHn [...] x=332..476  (widest "CH12 [NO SND -> +35%]" = 138 px)
+            rect(4, 322, 92, 14);
+            text(8, 325, juce::String("[DLY:") + dlyLabels[dt] + "]");
+            addHit(4, 322, 92, 14, H_DLYTYPE, 0);
+
+            rect(104, 322, 92, 14);
+            text(108, 325, juce::String("[REV:") + revLabels[rt] + "]");
+            addHit(104, 322, 92, 14, H_REVTYPE, 0);
+
+            // DLY:PP/ST ping-pong toggle pill
+            rect(204, 322, 64, 14);
+            text(208, 325, session_.delayPingPong ? "DLY:PP" : "DLY:ST");
+            addHit(204, 322, 64, 14, H_PP, 0);
+
+            // Send status pill for the currently viewed channel
+            const int ch = selectedChannel_;
+            const float dly = engine_.trackSendDelay(ch);
+            const float rev = engine_.trackSendReverb(ch);
+            if (dly <= 0.0f && rev <= 0.0f) {
+                rect(332, 322, 144, 14);
+                text(336, 325, "CH" + juce::String(ch + 1) + " [NO SND -> +35%]");
+                addHit(332, 322, 144, 14, H_MASTERSND, 0);
+            } else {
+                juce::String label = "CH" + juce::String(ch + 1) + " [D" +
+                                     juce::String((int)(dly * 100 + 0.5f)) + "% R" +
+                                     juce::String((int)(rev * 100 + 0.5f)) + "%]";
+                rect(332, 322, 144, 14);
+                text(336, 325, label);
+                addHit(332, 322, 144, 14, H_MASTERSND, 0);
+            }
         }
     }
 

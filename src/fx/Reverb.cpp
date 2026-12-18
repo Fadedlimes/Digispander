@@ -137,8 +137,8 @@ void Reverb::setSize(double size) {
     size_ = std::clamp(size, 0.0, 1.0);
     const double scale = 0.5 + size_ * 1.5;
     for (int i = 0; i < 4; ++i) {
-        combL_[static_cast<size_t>(i)].feedback = std::clamp(decay_ * scale, 0.0, 0.98);
-        combR_[static_cast<size_t>(i)].feedback = std::clamp(decay_ * scale, 0.0, 0.98);
+        combL_[static_cast<size_t>(i)].feedback = std::clamp(decay_ * scale, 0.0, 0.85);
+        combR_[static_cast<size_t>(i)].feedback = std::clamp(decay_ * scale, 0.0, 0.85);
     }
 }
 
@@ -206,12 +206,15 @@ void Reverb::processHall(float* L, float* R, int frames) {
             outR = apR_[static_cast<size_t>(j)].process(outR);
         }
         if (wetOnly_) {
-            // Send-return mode: PURE wet, calibrated gain for send-bus use
-            L[i] = static_cast<float>(outL * mix_ * 0.85);
-            R[i] = static_cast<float>(outR * mix_ * 0.85);
+            // Send-return mode: PURE wet, soft-limited so high mixes bloom
+            // instead of digitally clipping the return bus. Gain scaled to
+            // match Plate loudness (Hall's 4-comb raw sum runs ~4x hotter;
+            // tanh bounds the return so it never hard-clips).
+            L[i] = static_cast<float>(std::tanh(outL * mix_ * 0.15));
+            R[i] = static_cast<float>(std::tanh(outR * mix_ * 0.15));
         } else {
-            L[i] = static_cast<float>(inL * (1.0 - mix_) + outL * mix_ * 0.25);
-            R[i] = static_cast<float>(inR * (1.0 - mix_) + outR * mix_ * 0.25);
+            L[i] = static_cast<float>(inL * (1.0 - mix_) + outL * mix_ * 0.15);
+            R[i] = static_cast<float>(inR * (1.0 - mix_) + outR * mix_ * 0.15);
         }
     }
 }
@@ -257,9 +260,10 @@ void Reverb::processSpring(float* L, float* R, int frames) {
         springWrite_ = (springWrite_ + 1) % tankN;
 
         if (wetOnly_) {
-            // Send-return mode: PURE wet, calibrated gain for send-bus use
-            L[i] = static_cast<float>(readL * mix_ * 0.90);
-            R[i] = static_cast<float>(readR * mix_ * 0.90);
+            // Send-return mode: PURE wet, soft-limited so high mixes bloom
+            // instead of digitally clipping the return bus.
+            L[i] = static_cast<float>(std::tanh(readL * mix_ * 0.60));
+            R[i] = static_cast<float>(std::tanh(readR * mix_ * 0.60));
         } else {
             L[i] = static_cast<float>(L[i] * (1.0 - mix_) + readL * mix_ * 0.6);
             R[i] = static_cast<float>(R[i] * (1.0 - mix_) + readR * mix_ * 0.6);
@@ -312,9 +316,10 @@ void Reverb::processPlate(float* L, float* R, int frames) {
         const double wetL = 0.5 * (readL + apL);
         const double wetR = 0.5 * (readR + apR);
         if (wetOnly_) {
-            // Send-return mode: PURE wet, calibrated gain for send-bus use
-            L[i] = static_cast<float>(wetL * mix_ * 0.85);
-            R[i] = static_cast<float>(wetR * mix_ * 0.85);
+            // Send-return mode: PURE wet, soft-limited so high mixes bloom
+            // instead of digitally clipping the return bus.
+            L[i] = static_cast<float>(std::tanh(wetL * mix_ * 0.55));
+            R[i] = static_cast<float>(std::tanh(wetR * mix_ * 0.55));
         } else {
             L[i] = static_cast<float>(L[i] * (1.0 - mix_) + wetL * mix_ * 0.55);
             R[i] = static_cast<float>(R[i] * (1.0 - mix_) + wetR * mix_ * 0.55);
