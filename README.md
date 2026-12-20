@@ -18,7 +18,7 @@ Digispander operates on two synchronized pipelines:
 ### The 8x2 Parameter Rule
 To match Elektron hardware workflow, every sound engine conforms to a strict **2 pages x 8 parameters (16 parameters total)** specification. These parameters map directly to the 16 user-assignable CC slots on Digitakt MIDI tracks (CC 16–31 on Bank 1, or CC 70–85 on Bank 2):
 - **Page A (Slots 0–7):** Engine-specific synthesis parameters (oscillators, wavetable position, machine types, FM ratios, etc.).
-- **Page B (Slots 8–15):** Standardized melodic envelope and filter controls (Attack, Decay, Sustain, Release, Cutoff, Resonance, Envelope Modulation, Volume).
+- **Page B (Slots 8–15):** Standardized melodic envelope and filter controls (Attack, Decay, Sustain, Release, Cutoff, Resonance, Stereo Width / Env Mod, Volume).
 
 ### The >2-Page Workstation Rule
 Tabs with more than 2 pages use **numbered indicators** (`1`, `2`, `3`, ...) instead of `A`/`B`. This is an immediate visual cue that those tabs are multi-page mouse/keyboard workstations:
@@ -56,7 +56,7 @@ Tabs with more than 2 pages use **numbered indicators** (`1`, `2`, `3`, ...) ins
 - **pd:** Dual-waveform phase distortion synthesizer inspired by Casio CZ-series architecture.
 - **complex:** West-Coast Complex Oscillator + Buchla Wavefolder + Vactrol Low-Pass Gate (`LIN FM` / `TZFM` / `RM` / `SYNC`, `SYM` asymmetry + DC blocker, `BOTH` / `LPF` / `VCA` / `PLUCK` LPG). Includes `StereoWidener` for true stereo widening.
 - **sublab:** Mono-legato split-band phase-locked sub-bass engine (`85 Hz` HPF upper, Buchla wavefolder, `250 Hz` LR4 crossover + 90° Hilbert width keeping `< 250 Hz` 100% mono). Sub-bass remains mono; `StereoWidener` applied only above 220 Hz.
-- **stratim:** Monophonic wavetable/subtractive synth with a configurable oscillator architecture exposed on its `CFG` page.
+- **stratim:** Dual-VCO analog/subtractive monophonic synth with `polyBLEP` Saw/Square combinations + Hard Sync via `OSC CFG`, `VCO2 TUNE` (`±24 st`), `BEAT HZ` linear detune, asymmetric saturation, 2× oversampled TPT/ZDF 4-pole self-oscillating ladder filter, dedicated Filter envelope (`F.ATK`/`F.D/R`/`F.SUS`), and a `CFG` page for 6 glide curves, note priority, legato/retrigger modes, key tracking, and velocity sensitivity.
 ### Live Audio Granular
 - **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures. `SRC` supports `INT` (internal buffer), `TRK 1–16` (other Digitakt tracks), and `EXT` (summed external USB/Overwitch bus).
 
@@ -77,13 +77,13 @@ Every channel includes three independent modulation LFOs (`LFO 1–3`):
 ### Arpeggiator (Per Channel)
 - **Modes:** Off, On, Hold (latches played notes).
 - **Directions:** Up, Down, Order (note played order), Up/Down, Down/Up, and Random.
-- **Clock Sync:** 8 musical divisions (4 bars to 1/32T) with swing (50% to 75%) and octave expansion (1 to 4 octaves).
+- **Clock Sync:** 8 musical divisions (1/1 to 1/32, including triplet subdivisions) with swing (50% to 75%) and octave expansion (1 to 4 octaves).
 - **Cycle Retrigger:** Retriggers slow LFO cycles at sequence step 0 during Hold-Arp playback.
 
 ### Consolidated `FX` Tab & Drop-In Insert FX
 Digispander has **5 top-level tabs** (`TRACKS | SYNTH | ARP | LFO | FX`), each with its own page system. The `FX` tab contains **4 numbered sub-pages** (`1:STRIP | 2:INSERT | 3:SEND | 4:COMP`):
 
-**`1:STRIP`** — Per-track channel strip: `LVL`, `LOW`, `MID`, `HI`, `INS` (insert FX select), `DLY`, `REV`, `PAN`.
+**`1:STRIP`** — Per-track channel strip: `LVL`, `LOW`, `MID`, `HI`, `INS` (per-track insert wet/mix amount, synced with `2:INSERT` `MIX`; `[INS:<TYPE>]` opens the 7-FX dropdown), `DLY`, `REV`, `PAN`.
 
 **`2:INSERT`** — Per-track **8-parameter Drop-In FX workstation** supporting 7 pre-allocated real-time-safe FX types: `SAT`, `CRSH`, `FOLD`, `CHORUS`, `PHASER`, `FLANGE`, `FILTER`. Features unified `[ACTIVE]` / `BYPASSED` bypass state and a `[TRK:Tn]` direct track selector popup for jumping between tracks.
 
@@ -114,7 +114,7 @@ Digispander has **5 top-level tabs** (`TRACKS | SYNTH | ARP | LFO | FX`), each w
 
 - **1-Bit Pixel Aesthetic:** Custom rendering engine running at a native 480x456 resolution (scaled integer 2x to 960x912) using the DINOBYTE pixel font.
 - **Context-Sensitive CC Focus:**
-  - **SCR Mode (Default):** Incoming MIDI CCs (CC 70–85 / CC 16–31) follow the currently selected UI screen (Synth, Arpeggiator, LFO, Track FX, or Master FX).
+  - **SCR Mode (Default):** Incoming MIDI CCs (CC 70–85 / CC 16–31) follow the currently selected UI screen (Synth, Arpeggiator, LFO, FX (Strip, Insert, Send, or Comp)).
   - **SYN Mode:** MIDI CCs remain strictly pinned to channel synth parameters regardless of what tab is on screen.
   - Toggle instantly between modes using the **`C`** key or top-bar control.
 - **Modular 1-Bit Visualizers:** Integrated 30 Hz real-time audio-reactive visualizers, including Conway's Game of Life, Voronoi tessellation, topographic contours, oscilloscopes, Strata's 3D isometric hidden-line waterfall, and a 1024-pt Radix-2 FFT spectrum/centroid/dominant-frequency visualizer pipeline.
@@ -183,7 +183,7 @@ ctest --test-dir build --output-on-failure
 src/
 ├── app/       # Application lifecycle, JACK/JUCE audio drivers, MIDI routing, session JSON
 ├── core/      # RT-safe engine core, channels, voice runners, ModLfo, Arpeggiator, parameter maps
-├── fx/        # Biquad filters, 3-band EQ, overdrive, ping-pong delay, reverb, master compressor, StereoWidener
+├── fx/        # Biquad filters, 3-band EQ, 7-type Drop-In TrackInsert (SAT/CRSH/FOLD/CHORUS/PHASER/FLANGE/FILTER), overdrive, ping-pong delay, reverb, master compressor, StereoWidener
 ├── modules/   # 16 internal sound engines (strata, thump, alloy, monobox, rings, plaits, tb303, vapoly, superwave, fm, pd, complex, flute, sublab, stratim, granular); md/ and mnm/ are shared DSP helper libraries
 └── ui/        # 1-bit pixel graphics engine, visualizers, popups, and Digispander editor
 third_party/   # Vendored DSP sources (Open303, OP-XY-MNMD, Mutable Instruments)
