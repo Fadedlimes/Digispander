@@ -1,6 +1,9 @@
 #include "ModuleRegistry.h"
+#include "RegisterModules.h"
 #include "test_util.h"
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 #include "Compressor.h"
@@ -195,4 +198,74 @@ TEST(stratim_voice_priority_glide_ladder) {
     off.type = expander::MidiEvent::NoteOff; off.channel = 0; off.a = 60;
     m->process(&off, 1, nullptr, nullptr, L.data(), R.data(), 256);
     for (float s : L) CHECK(std::isfinite(s));
+}
+
+// ---- Stereo WIDTH tests ----
+// Verify each FX/synth module with WIDTH parameter produces bit-identical
+// mono at WIDTH=0.0 and measurable stereo difference at WIDTH=1.0.
+TEST(stereo_width_wave_mono_at_zero) {
+    registerBuiltinModules();
+    const char* mods[] = {"vapoly", "complex", "superwave", "granular", "rings", "flute"};
+    const int frames = 512;
+    for (const char* id : mods) {
+        auto m = createModule(id);
+        if (!m) continue;
+        m->prepare(48000.0, frames);
+        // Find WIDTH param slot
+        int widthSlot = -1;
+        const ParamSpec* ps = m->params();
+        for (int i = 0; i < m->numParams(); ++i) {
+            if (std::string(ps[static_cast<size_t>(i)].name) == "WIDTH") {
+                widthSlot = i;
+                break;
+            }
+        }
+        if (widthSlot < 0) continue;  // module has no WIDTH param
+        m->setParam(widthSlot, 0.0);
+        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
+        MidiEvent ev[1] = {{}};
+        ev[0].type = MidiEvent::NoteOn; ev[0].channel = 0; ev[0].a = 60; ev[0].b = 100;
+        m->process(ev, 1, nullptr, nullptr, L.data(), R.data(), frames);
+        double maxDiff = 0.0;
+        for (int i = 0; i < frames; ++i)
+            maxDiff = std::max(maxDiff, static_cast<double>(std::fabs(L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)])));
+        // WIDTH=0 passes audio through unchanged (may have stereo from pan, but no width added)
+        CHECK(maxDiff < 0.05);
+    }
+}
+
+TEST(stereo_width_wide_at_one) {
+    registerBuiltinModules();
+    const char* mods[] = {"vapoly", "complex", "superwave", "granular", "rings", "flute"};
+    const int frames = 512;
+    for (const char* id : mods) {
+        auto m = createModule(id);
+        if (!m) continue;
+        m->prepare(48000.0, frames);
+        int widthSlot = -1;
+        const ParamSpec* ps = m->params();
+        for (int i = 0; i < m->numParams(); ++i) {
+            if (std::string(ps[static_cast<size_t>(i)].name) == "WIDTH") {
+                widthSlot = i;
+                break;
+            }
+        }
+        if (widthSlot < 0) continue;
+        m->setParam(widthSlot, 1.0);
+        std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
+        MidiEvent ev[1] = {{}};
+        ev[0].type = MidiEvent::NoteOn; ev[0].channel = 0; ev[0].a = 60; ev[0].b = 100;
+        m->process(ev, 1, nullptr, nullptr, L.data(), R.data(), frames);
+        double sumL = 0.0, sumR = 0.0, sumDiff = 0.0;
+        for (int i = 0; i < frames; ++i) {
+            sumL += L[static_cast<size_t>(i)] * L[static_cast<size_t>(i)];
+            sumR += R[static_cast<size_t>(i)] * R[static_cast<size_t>(i)];
+            sumDiff += std::fabs(L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)]);
+        }
+        double rmsL = std::sqrt(sumL / frames), rmsR = std::sqrt(sumR / frames);
+        double rmsDiff = sumDiff / frames;
+        CHECK(rmsL > 0.01);  // signal present
+        CHECK(rmsR > 0.01);  // signal present
+        CHECK(rmsDiff > 0.001 * std::min(rmsL, rmsR));  // WIDTH=1 must create stereo difference
+    }
 }

@@ -3,6 +3,7 @@
 
 #include "ModuleRegistry.h"
 #include "ParameterMap.h"
+#include "TrackInsert.h"
 
 namespace expander {
 
@@ -16,6 +17,19 @@ void varToArray(const juce::var& v, std::array<double, 16>& a) {
     if (v.isArray()) {
         const auto* arr = v.getArray();
         for (int i = 0; i < 16 && i < arr->size(); ++i) {
+            a[static_cast<size_t>(i)] = (*arr)[i];
+        }
+    }
+}
+juce::var arrayToVar24(const std::array<double, 24>& a) {
+    juce::Array<juce::var> arr;
+    for (double v : a) arr.add(v);
+    return juce::var(arr);
+}
+void varToArray24(const juce::var& v, std::array<double, 24>& a) {
+    if (v.isArray()) {
+        const auto* arr = v.getArray();
+        for (int i = 0; i < 24 && i < arr->size(); ++i) {
             a[static_cast<size_t>(i)] = (*arr)[i];
         }
     }
@@ -49,7 +63,7 @@ juce::var SessionJson::toVar(const Session& s) {
     for (const auto& a : s.channelArp) carps.add(arrayToVar8(a));
     obj->setProperty("channelArp", juce::var(carps));
     juce::Array<juce::var> clfos;
-    for (const auto& l : s.channelLfo) clfos.add(arrayToVar(l));
+    for (const auto& l : s.channelLfo) clfos.add(arrayToVar24(l));
     obj->setProperty("channelLfo", juce::var(clfos));
     juce::Array<juce::var> ccfgs;
     for (const auto& c : s.channelConfigParam) ccfgs.add(arrayToVar8(c));
@@ -83,6 +97,28 @@ juce::var SessionJson::toVar(const Session& s) {
         juce::Array<juce::var> tf;
         for (int v : s.trackFxType) tf.add(v);
         obj->setProperty("trackFxType", juce::var(tf));
+    }
+    {
+        juce::Array<juce::var> tit;
+        for (int t = 0; t < kNumTracks; ++t)
+            tit.add(s.trackInsertType[static_cast<size_t>(t)]);
+        obj->setProperty("trackInsertType", juce::var(tit));
+    }
+    {
+        juce::Array<juce::var> tipp;
+        for (int t = 0; t < kNumTracks; ++t) {
+            juce::Array<juce::var> tp;
+            for (int ss = 0; ss < 8; ++ss)
+                tp.add(s.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(ss)]);
+            tipp.add(juce::var(tp));
+        }
+        obj->setProperty("trackInsertParam", juce::var(tipp));
+    }
+    {
+        juce::Array<juce::var> tib;
+        for (int t = 0; t < kNumTracks; ++t)
+            tib.add(s.trackInsertBypass[static_cast<size_t>(t)]);
+        obj->setProperty("trackInsertBypass", juce::var(tib));
     }
 
     obj->setProperty("delayBpm", s.delayBpm);
@@ -127,6 +163,7 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("customFg", juce::String(s.customFg));
     obj->setProperty("recordingsDir", juce::String(s.recordingsDir));
     obj->setProperty("wavetablesDir", juce::String(s.wavetablesDir));
+    obj->setProperty("strataUserWav", juce::String(s.strataUserWav));
     obj->setProperty("ccBank", s.ccBank);
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
     return juce::var(obj.get());
@@ -167,9 +204,10 @@ Session SessionJson::fromVar(const juce::var& v) {
         const auto* arr = obj->getProperty("channelLfo").getArray();
         if (arr != nullptr) {
             for (int i = 0; i < 16 && i < arr->size(); ++i) {
-                varToArray((*arr)[i], s.channelLfo[static_cast<size_t>(i)]);
+                varToArray24((*arr)[i], s.channelLfo[static_cast<size_t>(i)]);
             }
         }
+        // Legacy 16-entry channelLfo: slots 16..23 keep their LFO defaults (set by reset()).
     }
     if (obj->hasProperty("channelConfigParam")) {
         const auto* arr = obj->getProperty("channelConfigParam").getArray();
@@ -226,6 +264,54 @@ Session SessionJson::fromVar(const juce::var& v) {
             for (int i = 0; i < kNumTracks && i < arr->size(); ++i) {
                 int v = (*arr)[i];
                 s.trackFxType[static_cast<size_t>(i)] = std::clamp(v, 0, 2);
+            }
+        }
+    }
+    if (obj->hasProperty("trackInsertType")) {
+        const auto* arr = obj->getProperty("trackInsertType").getArray();
+        if (arr != nullptr) {
+            for (int i = 0; i < kNumTracks && i < arr->size(); ++i) {
+                int v = (*arr)[i];
+                s.trackInsertType[static_cast<size_t>(i)] = std::clamp(v, 0, 6);
+            }
+        }
+    }
+    if (obj->hasProperty("trackInsertParam")) {
+        const auto* arr = obj->getProperty("trackInsertParam").getArray();
+        if (arr != nullptr) {
+            for (int t = 0; t < kNumTracks && t < arr->size(); ++t) {
+                const auto* tp = (*arr)[t].getArray();
+                if (tp != nullptr) {
+                    for (int ss = 0; ss < 8 && ss < tp->size(); ++ss) {
+                        s.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(ss)] = (*tp)[ss];
+                    }
+                }
+            }
+        }
+    }
+    // If a track's insert-param row is all zeros (legacy/corrupted save where
+    // OUTPUT was -60 dB and MIX was 0.0), replace with the musical defaults for
+    // that track's insert type so it sounds immediately.
+    for (int t = 0; t < kNumTracks; ++t) {
+        bool allZero = true;
+        for (int ss = 0; ss < 8; ++ss) {
+            if (s.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(ss)] != 0.0) {
+                allZero = false;
+                break;
+            }
+        }
+        if (allZero) {
+            auto specs = TrackInsert::paramSpecs(s.trackInsertType[static_cast<size_t>(t)]);
+            for (int ss = 0; ss < 8; ++ss)
+                s.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(ss)] =
+                    valueToNorm(specs[static_cast<size_t>(ss)], specs[static_cast<size_t>(ss)].def);
+        }
+    }
+    if (obj->hasProperty("trackInsertBypass")) {
+        const auto* arr = obj->getProperty("trackInsertBypass").getArray();
+        if (arr != nullptr) {
+            for (int t = 0; t < kNumTracks && t < arr->size(); ++t) {
+                s.trackInsertBypass[static_cast<size_t>(t)] = (bool)(*arr)[t];
             }
         }
     }
@@ -290,6 +376,7 @@ Session SessionJson::fromVar(const juce::var& v) {
     }
     if (obj->hasProperty("recordingsDir")) s.recordingsDir = obj->getProperty("recordingsDir").toString().toStdString();
     if (obj->hasProperty("wavetablesDir")) s.wavetablesDir = obj->getProperty("wavetablesDir").toString().toStdString();
+    if (obj->hasProperty("strataUserWav")) s.strataUserWav = obj->getProperty("strataUserWav").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");

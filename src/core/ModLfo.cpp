@@ -45,7 +45,12 @@ float ModLfo::waveValue() const {
             return static_cast<float>(e * 2.0 - 1.0);
         }
         case 6: return static_cast<float>(holdVal_);              // RND (S&H)
-        default: return static_cast<float>(1.0 - 4.0 * std::fabs(phase_ - 0.5));  // TRI
+        default: {                                              // TRI: 0 -> +1 -> 0 -> -1 -> 0
+            double p = phase_ - std::floor(phase_);
+            if (p < 0.25) return static_cast<float>(p * 4.0);
+            if (p < 0.75) return static_cast<float>(2.0 - p * 4.0);
+            return static_cast<float>(p * 4.0 - 4.0);
+        }
     }
 }
 

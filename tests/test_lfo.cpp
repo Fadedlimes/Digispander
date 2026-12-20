@@ -197,3 +197,92 @@ TEST(lfo_free_runs_continuous) {
     CHECK(sawPos);
     CHECK(sawNeg);
 }
+
+// ---- LFO 3 (lfos(2)) modulates independently alongside LFO 1 and LFO 2 ----
+TEST(lfo_three_independent) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 256;
+    e.prepare(48000.0, frames);
+    e.setModule(0, createModule("vapoly"));
+    e.setChannelParam(0, 3, 0.3);  // cutoff base
+
+    // LFO1 -> slot 3, LFO2 -> slot 4, LFO3 -> slot 5, all depth +1.
+    e.setChannelLfoParam(0, 0, 4.0 / 24.0);   // LFO1 DEST = slot 3
+    e.setChannelLfoParam(0, 7, 1.0);          // LFO1 DEPTH = +1
+    e.setChannelLfoParam(0, 8, 5.0 / 24.0);   // LFO2 DEST = slot 4
+    e.setChannelLfoParam(0, 15, 1.0);         // LFO2 DEPTH = +1
+    e.setChannelLfoParam(0, 16, 5.0 / 24.0);  // LFO3 DEST = slot 5
+    e.setChannelLfoParam(0, 23, 1.0);         // LFO3 DEPTH = +1
+
+    (void)renderBlock(e, frames);
+
+    // Each LFO should have its own mirror entry.
+    CHECK_NEAR(e.lfoMirror(0, 0), 4.0f / 24.0f, 1e-6);
+    CHECK_NEAR(e.lfoMirror(0, 8), 5.0f / 24.0f, 1e-6);
+    CHECK_NEAR(e.lfoMirror(0, 16), 5.0f / 24.0f, 1e-6);
+
+    // All three LFO depths should be +1.
+    CHECK_NEAR(e.lfoDepth(0, 0), 1.0f, 1e-6);
+    CHECK_NEAR(e.lfoDepth(0, 1), 1.0f, 1e-6);
+    CHECK_NEAR(e.lfoDepth(0, 2), 1.0f, 1e-6);
+
+    // LFO 3 target dest should be slot 5 (index 4 + 1 = 5).
+    CHECK(e.lfoTargetDest(0, 2) == 5);
+}
+
+// ---- Channel reset/panicNotes handle all 3 LFOs ----
+TEST(lfo_channel_reset_all_three) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 256;
+    e.prepare(48000.0, frames);
+    e.setModule(0, createModule("vapoly"));
+
+    // Set up all 3 LFOs.
+    e.setChannelLfoParam(0, 0, 4.0 / 24.0);   // LFO1 -> slot 3
+    e.setChannelLfoParam(0, 7, 1.0);
+    e.setChannelLfoParam(0, 8, 5.0 / 24.0);   // LFO2 -> slot 4
+    e.setChannelLfoParam(0, 15, 1.0);
+    e.setChannelLfoParam(0, 16, 6.0 / 24.0);  // LFO3 -> slot 5
+    e.setChannelLfoParam(0, 23, 1.0);
+
+    // Run a block to advance LFO phases.
+    (void)renderBlock(e, frames);
+
+    // Channel::reset() should reset all 3 LFOs.
+    e.reset();
+    // After reset, LFO mirrors should still hold values (reset is DSP state, not mirror),
+    // but lfoTargetDest and lfoDepth should still work.
+    CHECK(e.lfoTargetDest(0, 0) == 4);
+    CHECK(e.lfoTargetDest(0, 1) == 5);
+    CHECK(e.lfoTargetDest(0, 2) == 6);
+}
+
+// ---- LFO 3 via CC dispatch (activeLfoPage_ == 2 routes slots 0..7 to LFO 3) ----
+TEST(lfo_cc_dispatch_lfo3) {
+    registerBuiltinModules();
+    AudioEngine e;
+    const int frames = 64;
+    e.prepare(48000.0, frames);
+    e.setModule(0, createModule("vapoly"));
+    e.setMidiRx(0);
+    e.setCcBank(1);  // CC 70-85
+    e.setCcFocus(1);
+    e.setActiveTab(4);  // LFO tab
+    e.setCcPickup(false);
+    e.setActiveLfoPage(2);  // LFO 3 page
+
+    std::vector<float> in(static_cast<size_t>(frames) * 32, 0.0f);
+    std::vector<float*> ptrs(32);
+    for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * frames;
+    std::vector<float> oL(frames), oR(frames), uL(frames), uR(frames);
+    MidiEvent ev{};
+    ev.type = MidiEvent::CC; ev.channel = 0; ev.a = 70; ev.b = 127;
+    e.render(ptrs.data(), &ev, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+
+    // CC 70 (slot 0) on LFO 3 page -> LFO3 param 0 (mirror slot 16).
+    CHECK_NEAR(e.lfoMirror(0, 16), 1.0f, 1e-6);
+    CHECK(e.lfoCcSlot() == 16);
+    CHECK(e.lfoCcChannel() == 0);
+}

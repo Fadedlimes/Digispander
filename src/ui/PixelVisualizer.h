@@ -53,6 +53,18 @@ public:
     void setMode(VizMode m);
     VizMode mode() const;
 
+    // Read the analysis published by the last step() (0 when silent / not yet stepped).
+    float lowE() const { return lowE_; }
+    float midE() const { return midE_; }
+    float highE() const { return highE_; }
+    const std::array<float, 8>& bands() const { return bands_; }
+    float centroid() const { return centroid_; }
+    float dominantHz() const { return dominantHz_; }
+    float rmsL() const { return rmsL_; }
+    float rmsR() const { return rmsR_; }
+    float peak() const { return peak_; }
+    float transient() const { return transient_; }
+
 private:
     VizAudioFrame makeFrame() const;
 
@@ -62,7 +74,14 @@ private:
     float rmsL_ = 0.0f, rmsR_ = 0.0f, peak_ = 0.0f, transient_ = 0.0f;
     float slow_ = 0.0f;
     float lowE_ = 0.0f, midE_ = 0.0f, highE_ = 0.0f;
-    float lpLowL_ = 0.0f, lpLowR_ = 0.0f, lpHighL_ = 0.0f, lpHighR_ = 0.0f;
+    // Smoothed 8-band spectrum + a single global spectral peak for [0..1]
+    // normalization (per-band peaks would push silent bands to 1.0).
+    std::array<float, 8> bandSmoothed_{};
+    float spectrumPeak_ = 0.0f;
+    // Latest FFT-derived analysis (published to VizAudioFrame each step).
+    std::array<float, 8> bands_{};
+    float centroid_ = 0.0f;
+    float dominantHz_ = 0.0f;
     int lastNote_ = 60;
     uint32_t rng_ = 0x12345678u;
 

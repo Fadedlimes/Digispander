@@ -11,6 +11,8 @@
 #include "RegisterModules.h"
 #include "SessionJson.h"
 #include "JuceAudioIO.h"
+#include "strata/StrataModule.h"
+#include "strata/WavetableBank.h"
 #if (defined(__unix__) && !defined(__APPLE__))
 #include "JackAudioIO.h"
 #endif
@@ -88,6 +90,15 @@ for (int i = 0; i < 16; ++i) {
         };
         for (int slot = 0; slot < 8; ++slot) engine_.setTrackFxParam(slot, tv[slot]);
         engine_.setTrackFxType(t, session_.trackFxType[static_cast<size_t>(t)]);
+        // Restore per-track Drop-In FX state.
+        int insType = session_.trackInsertType[static_cast<size_t>(t)];
+        // Legacy sync: old sessions only persisted trackFxType (0=SAT,1=CRUSH,2=FOLD).
+        if (insType == 0 && session_.trackFxType[static_cast<size_t>(t)] > 0)
+            insType = session_.trackFxType[static_cast<size_t>(t)];
+        engine_.setTrackInsertType(t, insType);
+        for (int s = 0; s < 8; ++s)
+            engine_.setTrackInsertParam(t, s, session_.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(s)]);
+        engine_.setTrackInsertBypass(t, session_.trackInsertBypass[static_cast<size_t>(t)]);
     }
     engine_.setFocusTrack(0);
 
@@ -142,6 +153,15 @@ for (int i = 0; i < 16; ++i) {
     engine_.setUsbSend(session_.usbSend);
     engine_.setCcBank(session_.ccBank);
     engine_.setLfoCcLock(session_.lfoCcLock);
+    // Restore Strata "USER" wavetable on startup.
+    if (!session_.strataUserWav.empty()) {
+        auto lib = strata::makeLibraryWithUserFile(session_.strataUserWav);
+        for (int c = 0; c < kNumChannels; ++c) {
+            Module* m = engine_.module(c);
+            auto* sm = dynamic_cast<StrataModule*>(m);
+            if (sm) sm->setLibrary(lib);
+        }
+    }
 }
 
 void ExpanderApp::initialise(const juce::String& commandLine) {

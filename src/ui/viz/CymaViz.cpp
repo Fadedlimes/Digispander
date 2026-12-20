@@ -22,7 +22,8 @@ public:
     }
     void triggerBurst() override { phase_ += 1.0f; }
     void step(const VizAudioFrame& f, float dt) override {
-        phase_ += dt * (0.6f + 2.0f * f.midE + 1.5f * f.highE);
+        phase_ += dt * (0.6f + 2.0f * f.midE + 1.5f * f.highE + 1.0f * f.bands[4] + 0.5f * f.centroid);
+        if (f.dominantHz > 0.0f) phase_ += dt * (f.dominantHz / 4000.0f);
     }
     void render(VizCanvas& c) const override {
         const int w = c.width(), h = c.height();

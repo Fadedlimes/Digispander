@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
+#include <filesystem>
+#include <numeric>
 
 #include "ModuleRegistry.h"
 #include "MidiClock.h"
 #include "MidiInputRouter.h"
+#include "TrackInsert.h"
 #include "ParameterMap.h"
 #include "PopupLayout.h"
 #include "assets/DinobyteFont.h"
@@ -63,6 +67,7 @@ ExpanderEditor::ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBu
     engine_.setCcFocus(ccFocusScreen_ ? 1 : 0);
     engine_.setActiveTab(uiTabToEngineTab(tab_));
     engine_.setFocusTrack(selectedTrack_);
+    installStrataUserLibrary(selectedChannel_);
 }
 
 ExpanderEditor::~ExpanderEditor() { stopTimer(); }
@@ -207,7 +212,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
             break;
         }
         case H_PAGE:
-            if (tab_ == 3) { lfoPage_ ^= 1; repaint(); }
+            if (tab_ == 3) { lfoPage_ = std::clamp(arg, 0, 2); engine_.setActiveLfoPage(lfoPage_); repaint(); }
             else if (arg >= 0 && arg < pageCount()) { page_ = arg; engine_.setSynthPage(std::min(page_, 1)); repaint(); }
             else cyclePage(1);
             break;
@@ -228,6 +233,57 @@ void ExpanderEditor::handleHit(int action, int arg) {
             const int t = (cur + 1) % 3;
             session_.trackFxType[static_cast<size_t>(selectedTrack_)] = t;
             engine_.setTrackFxType(selectedTrack_, t);
+            break;
+        }
+        case H_FX_PAGE: {
+            fxPage_ = std::clamp(arg, 0, 3);
+            engine_.setActiveTab(uiTabToEngineTab(tab_));
+            repaint();
+            break;
+        }
+        case H_FX_INS_TYPE: {
+            const int cur = std::clamp(engine_.trackInsertType(selectedTrack_), 0, 6);
+            const int t = (cur + 1) % 7;
+            engine_.setTrackInsertType(selectedTrack_, t);
+            session_.trackInsertType[static_cast<size_t>(selectedTrack_)] = t;
+            // Reset insert params to the musical defaults of the new type.
+            auto specs = TrackInsert::paramSpecs(t);
+            for (int i = 0; i < 8; ++i) {
+                const double v = valueToNorm(specs[static_cast<size_t>(i)], specs[static_cast<size_t>(i)].def);
+                engine_.setTrackInsertParam(selectedTrack_, i, v);
+                session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(i)] = v;
+            }
+            // Sync STRIP INS (slot 4) <-> INSERT MIX (slot 7): MIX default differs
+            // per type (0.0 for SAT/CRUSH/FOLD, 0.5 for mod types).
+            if (t <= 2) {
+                session_.trackDrive[static_cast<size_t>(selectedTrack_)] = 0.0;
+            } else {
+                session_.trackDrive[static_cast<size_t>(selectedTrack_)] = 0.5;
+            }
+            repaint();
+            break;
+        }
+        case H_FX_TRACK: {
+            // Open a track selector popup listing TRK 1..TRK <activeChannels>.
+            tryOpenChoicePopup(7, -1, 110, 322, 72, 14);
+            break;
+        }
+        case H_FX_BYPASS: {
+            const bool cur = engine_.trackInsertBypass(selectedTrack_);
+            engine_.setTrackInsertBypass(selectedTrack_, !cur);
+            session_.trackInsertBypass[static_cast<size_t>(selectedTrack_)] = !cur;
+            repaint();
+            break;
+        }
+        case H_FX_RESET: {
+            const int insT = engine_.trackInsertType(selectedTrack_);
+            auto specs = TrackInsert::paramSpecs(insT);
+            for (int i = 0; i < 8; ++i) {
+                const double v = valueToNorm(specs[static_cast<size_t>(i)], specs[static_cast<size_t>(i)].def);
+                engine_.setTrackInsertParam(selectedTrack_, i, v);
+                session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(i)] = v;
+            }
+            repaint();
             break;
         }
         case H_MASTERSND: {
@@ -368,6 +424,89 @@ void ExpanderEditor::handleHit(int action, int arg) {
             session_.vizQueue = {};
             break;
         case H_VIZ_CLOSE: vizModal_ = false; break;
+        case H_STRATA_USER_OPEN: openStrataUserModal(); break;
+        case H_STRATA_USER_CLOSE: closeStrataUserModal(); break;
+        case H_STRATA_USER_LIST: {
+            namespace fs = std::filesystem;
+            if (strataUserIsDir_[static_cast<size_t>(arg)]) {
+                // Navigate into subdirectory (or parent if "..").
+                fs::path curDir = strataUserCurrentDir_.empty() ? session_.wavetablesDir : strataUserCurrentDir_;
+                fs::path newDir = curDir / strataUserFiles_[static_cast<size_t>(arg)];
+                fs::path basePath(session_.wavetablesDir);
+                // Check if this is the ".." parent entry.
+                bool isParent = false;
+                try {
+                    auto rel = fs::relative(newDir, basePath);
+                    if (rel.string() == "..") isParent = true;
+                } catch (...) { isParent = false; }
+                if (isParent) {
+                    // Go up one level from current dir.
+                    strataUserCurrentDir_ = curDir.parent_path().string();
+                    // If we've gone above the base, reset to base.
+                    try {
+                        auto rel2 = fs::relative(fs::path(strataUserCurrentDir_), basePath);
+                        if (rel2.string().find("..") != std::string::npos) strataUserCurrentDir_ = basePath.string();
+                    } catch (...) { strataUserCurrentDir_ = basePath.string(); }
+                } else {
+                    strataUserCurrentDir_ = newDir.string();
+                }
+                strataUserCursor_ = 0;
+                strataUserScroll_ = 0;
+                refreshStrataUserFiles();
+            } else {
+                strataUserCursor_ = arg;
+                loadStrataUserPreview(arg);
+            }
+            repaint();
+            break;
+        }
+        case H_STRATA_USER_DIR: {
+            activeFileChooser_ = std::make_shared<juce::FileChooser>("Select Wavetables Directory", juce::File(), "*");
+            juce::Component::SafePointer<ExpanderEditor> safe(this);
+            activeFileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe](const juce::FileChooser& fc) {
+                if (safe == nullptr) return;
+                auto res = fc.getResult();
+                if (res != juce::File()) { safe->session_.wavetablesDir = res.getFullPathName().toStdString(); safe->refreshStrataUserFiles(); }
+                safe->repaint();
+            });
+            break;
+        }
+        case H_STRATA_USER_AUDITION: {
+            if (strataUserCursor_ >= 0 && strataUserCursor_ < (int)strataUserFiles_.size()) {
+                const std::string& path = strataUserFiles_[static_cast<size_t>(strataUserCursor_)];
+                Module* m = engine_.module(selectedChannel_);
+                auto* sm = dynamic_cast<StrataModule*>(m);
+                if (sm) {
+                    sm->setLibrary(strata::makeLibraryWithUserFile(path));
+                    int N = static_cast<int>(sm->library()->banks.size());
+                    const double userNorm = (N - 1 + 0.5) / static_cast<double>(N);
+                    engine_.setChannelParam(selectedChannel_, 0, userNorm);
+                    engine_.setParamMirror(selectedChannel_, 0, static_cast<float>(userNorm));
+                    session_.channelParam[static_cast<size_t>(selectedChannel_)][0] = userNorm;
+                }
+                engine_.auditionNote(selectedChannel_, 60, 100, true);
+                strataUserAuditionTicks_ = 21;  // ~0.7 s at 30 Hz
+            }
+            repaint();
+            break;
+        }
+        case H_STRATA_USER_LOAD: {
+            if (strataUserCursor_ >= 0 && strataUserCursor_ < (int)strataUserFiles_.size()) {
+                session_.strataUserWav = strataUserFiles_[static_cast<size_t>(strataUserCursor_)];
+                installStrataUserLibrary(selectedChannel_);
+                Module* m = engine_.module(selectedChannel_);
+                auto* sm = dynamic_cast<StrataModule*>(m);
+                if (sm) {
+                    int N = static_cast<int>(sm->library()->banks.size());
+                    const double userNorm = (N - 1 + 0.5) / static_cast<double>(N);
+                    engine_.setChannelParam(selectedChannel_, 0, userNorm);
+                    engine_.setParamMirror(selectedChannel_, 0, static_cast<float>(userNorm));
+                    session_.channelParam[static_cast<size_t>(selectedChannel_)][0] = userNorm;
+                }
+            }
+            closeStrataUserModal();
+            break;
+        }
         case H_VIZ_INT: {
             const int opts[4] = {10, 15, 30, 60};
             int cur = viz_.cycleIntervalSec(), idx = 0;
@@ -1188,7 +1327,7 @@ void ExpanderEditor::drawChoiceLabel(int x, int y, int w, int h, const juce::Str
     hline(bx, by, 5); hline(bx + 1, by + 1, 3); px(bx + 2, by + 2);
 }
 
-void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
+void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave, double phaseNorm) {
     rect(x, y, w, h);
     const int n = w - 2;
     const int amp = h / 2 - 3;
@@ -1201,13 +1340,18 @@ void ExpanderEditor::drawLfoWave(int x, int y, int w, int h, int wave) {
             case 4: return 2.0 * t - 1.0;            // RMP up
             case 5: { const double e = (std::exp(4.0 * t) - 1.0) / (std::exp(4.0) - 1.0); return e * 2.0 - 1.0; }
             case 6: { static const double r[8] = {0.2, -0.5, 0.7, -0.2, 0.5, -0.8, 0.3, 0.0}; return r[static_cast<int>(t * 8.0) & 7]; }
-            default: return 1.0 - 4.0 * std::fabs(t - 0.5);  // TRI
+            default: {                                          // TRI: 0 -> +1 -> 0 -> -1 -> 0
+                double p = t;  // already normalized [0,1)
+                if (p < 0.25) return p * 4.0;
+                if (p < 0.75) return 2.0 - p * 4.0;
+                return p * 4.0 - 4.0;
+            }
         }
     };
     int prevY = y + h / 2;
     const double cycles = (wave == 6) ? 4.0 : 2.0;
     for (int i = 0; i < n; ++i) {
-        const double t = static_cast<double>(i) / n * cycles;
+        const double t = static_cast<double>(i) / n * cycles + phaseNorm;
         const int py = y + h / 2 - static_cast<int>(val(t, wave) * amp);
         px(x + 1 + i, py);
         if (std::abs(py - prevY) > 2) vline(x + 1 + i, std::min(py, prevY), std::abs(py - prevY));
@@ -1223,31 +1367,70 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
         const Module* m = engine_.module(ch);
         if (m == nullptr || slot < 0 || slot >= m->numParams()) return false;
         const ParamSpec& ps = m->params()[static_cast<size_t>(slot)];
-        const int N = ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
-        if (N <= 4) return false;
-        for (int i = 0; i < N; ++i) labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
+        const int dc = m->dynamicChoiceCount(slot);
+        if (dc == 0 && ps.hint != WidgetHint::Choice) return false;
+        const int N = (dc > 0) ? dc : (ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name));
+        if (N < 2) return false;
+        for (int i = 0; i < N; ++i) {
+            if (dc > 0) {
+                const char* lab = m->dynamicChoiceLabel(slot, i);
+                labels.push_back(lab != nullptr && lab[0] != '\0' ? juce::String(lab) : choiceLabel(ps, (i + 0.5f) / N));
+            } else {
+                labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
+            }
+        }
         float v = engine_.paramMirror(ch, slot);
         if (v < 0.0f) v = static_cast<float>(session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
         sel = choiceIndex(N, v);
     } else if (tab == 1) {  // ARP
         static const char* m6[6] = {"UP", "DOWN", "UP-DN", "DN-UP", "RAND", "ORDER"};
         static const char* r8[8] = {"1/1", "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
-        if (slot == 1) { for (int i = 0; i < 6; ++i) labels.push_back(m6[i]); }
-        else if (slot == 2) { for (int i = 0; i < 8; ++i) labels.push_back(r8[i]); }
+        static const char* arp0[3] = {"OFF", "ON", "HOLD"};
+        static const char* arp3[4] = {"1", "2", "3", "4"};
+        static const char* arp6[3] = {"KEY", "FIX", "ACC"};
+        const char* arr[8] = {};
+        int n = 0;
+        if (slot == 0) { for (int i = 0; i < 3; ++i) arr[i] = arp0[i]; n = 3; }
+        else if (slot == 1) { for (int i = 0; i < 6; ++i) arr[i] = m6[i]; n = 6; }
+        else if (slot == 2) { for (int i = 0; i < 8; ++i) arr[i] = r8[i]; n = 8; }
+        else if (slot == 3) { for (int i = 0; i < 4; ++i) arr[i] = arp3[i]; n = 4; }
+        else if (slot == 6) { for (int i = 0; i < 3; ++i) arr[i] = arp6[i]; n = 3; }
         else return false;
+        for (int i = 0; i < n; ++i) labels.push_back(juce::String(arr[i]));
         float v = engine_.arpMirror(ch, slot);
-        if (v < 0.0f) v = 0.0f;
-        sel = choiceIndex(static_cast<int>(labels.size()), v);
-    } else if (tab == 2) {  // LFO DEST (absSlot 0 or 8)
-        if (slot % 8 != 0) return false;
-        static const char* tn[8] = {"GAIN", "LOW", "MID", "HIGH", "DRIVE", "DLY", "REV", "PAN"};
-        const Module* m = engine_.module(ch);
-        for (int d = 0; d <= 24; ++d) {
-            if (d <= 0) labels.push_back("OFF");
-            else if (d <= 16) { const int s = d - 1; const char* nm = (m && s < m->numParams()) ? m->params()[s].name : "?"; labels.push_back(juce::String("S:") + nm); }
-            else labels.push_back(juce::String("T:") + tn[d - 17]);
-        }
-        sel = std::clamp(engine_.lfoTargetDest(ch, slot / 8), 0, 24);
+        if (v < 0.0f) v = static_cast<float>(session_.channelArp[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        sel = choiceIndex(n, v);
+    } else if (tab == 2) {  // LFO
+        const int sub = slot % 8;
+        if (sub == 0) {  // DEST (absSlot 0 or 8)
+            if (slot % 8 != 0) return false;
+            static const char* tn[8] = {"GAIN", "LOW", "MID", "HIGH", "DRIVE", "DLY", "REV", "PAN"};
+            const Module* m = engine_.module(ch);
+            for (int d = 0; d <= 24; ++d) {
+                if (d <= 0) labels.push_back("OFF");
+                else if (d <= 16) { const int s = d - 1; const char* nm = (m && s < m->numParams()) ? m->params()[s].name : "?"; labels.push_back(juce::String("S:") + nm); }
+                else labels.push_back(juce::String("T:") + tn[d - 17]);
+            }
+            sel = std::clamp(engine_.lfoTargetDest(ch, slot / 8), 0, 24);
+        } else if (sub == 1) {  // WAVE
+            static const char* w7[7] = {"TRI", "SIN", "SQR", "SAW", "RMP", "EXP", "RND"};
+            for (int i = 0; i < 7; ++i) labels.push_back(juce::String(w7[i]));
+            float v = engine_.lfoMirror(ch, slot);
+            if (v < 0.0f) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+            sel = choiceIndex(7, v);
+        } else if (sub == 3) {  // MULT
+            static const char* m8[8] = {"FREE", "x0.25", "x0.5", "x1", "x2", "x4", "x8", "x16"};
+            for (int i = 0; i < 8; ++i) labels.push_back(juce::String(m8[i]));
+            float v = engine_.lfoMirror(ch, slot);
+            if (v < 0.0f) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+            sel = choiceIndex(8, v);
+        } else if (sub == 6) {  // MODE
+            static const char* mo4[4] = {"FREE", "TRIG", "HOLD", "ONE"};
+            for (int i = 0; i < 4; ++i) labels.push_back(juce::String(mo4[i]));
+            float v = engine_.lfoMirror(ch, slot);
+            if (v < 0.0f) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+            sel = choiceIndex(4, v);
+        } else return false;
     } else if (tab == 3 && slot == 0) {  // MASTER DLYTIME
         for (int i = 0; i < 12; ++i) labels.push_back(kDelayDivisions[i].label);
         float v = engine_.masterMirror(0);
@@ -1266,16 +1449,42 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
         const Module* m = engine_.module(ch);
         if (m == nullptr || slot < 0 || slot >= m->numConfigParams()) return false;
         const ParamSpec& ps = m->configParams()[static_cast<size_t>(slot)];
+        if (ps.hint != WidgetHint::Choice) return false;
         const int N = ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
-        if (N <= 4) return false;
+        if (N < 2) return false;
         for (int i = 0; i < N; ++i) labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
         float v = engine_.configMirror(ch, slot);
         if (v < 0.0f) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
         sel = choiceIndex(N, v);
+    } else if (tab == 6) {  // INSERT param choice popups (PHASER STAGES, FILTER MODE, etc.)
+        const int trk = selectedTrack_;
+        const int insT = engine_.trackInsertType(trk);
+        auto specs = TrackInsert::paramSpecs(insT);
+        if (slot < 0) {
+            // Type selection: show all 7 insert types
+            static const char* typeNames[7] = {"SAT", "CRSH", "FOLD", "CHORUS", "PHASER", "FLANGE", "FILTER"};
+            for (int i = 0; i < 7; ++i) labels.push_back(juce::String(typeNames[i]));
+            sel = insT;
+        } else if (slot >= 0 && slot < 8) {
+            const ParamSpec& ps = specs[static_cast<size_t>(slot)];
+            if (ps.hint != WidgetHint::Choice) return false;
+            const int N = ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+            if (N < 2) return false;
+            for (int i = 0; i < N; ++i) labels.push_back(choiceLabel(ps, (i + 0.5f) / N));
+            float v = engine_.insertMirror(trk, slot);
+            if (v < 0.0f) v = static_cast<float>(session_.trackInsertParam[static_cast<size_t>(trk)][static_cast<size_t>(slot)]);
+            sel = choiceIndex(N, v);
+        } else return false;
+    } else if (tab == 7) {  // TRACK selector: TRK 1..TRK <activeChannels>
+        const int nTrk = std::max(1, session_.profile.activeChannels);
+        for (int t = 0; t < nTrk; ++t)
+            labels.push_back("TRK " + juce::String(t + 1));
+        sel = selectedTrack_;
+        if (sel < 0 || sel >= nTrk) sel = 0;
     } else return false;
 
     const int N = static_cast<int>(labels.size());
-    if (N <= 4) return false;
+    if (N < 2) return false;
     int maxLen = 1;
     for (const auto& l : labels) maxLen = std::max(maxLen, l.length());
     const PopupLayout L = computePopupLayout(N, maxLen, ax, ay, aw, ah, kVW, kMainH);
@@ -1284,7 +1493,7 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
     choicePopup_.open = true;
     choicePopup_.anchorX = ax; choicePopup_.anchorY = ay; choicePopup_.anchorW = aw; choicePopup_.anchorH = ah;
     choicePopup_.numItems = N; choicePopup_.selectedIdx = sel; choicePopup_.hoverIdx = sel;
-    choicePopup_.tab = tab; choicePopup_.absSlot = slot; choicePopup_.channel = ch;
+    choicePopup_.tab = tab; choicePopup_.absSlot = slot; choicePopup_.channel = (tab == 6) ? selectedTrack_ : ch;
     choicePopup_.px = L.px; choicePopup_.py = L.py; choicePopup_.pw = L.pw; choicePopup_.ph = L.ph;
     choicePopup_.cols = L.cols; choicePopup_.colW = L.colW; choicePopup_.rowH = L.rowH;
     choicePopup_.labels = std::move(labels);
@@ -1332,14 +1541,24 @@ void ExpanderEditor::applyChoicePopup(int idx) {
             engine_.setChannelParam(ch, slot, v);
             engine_.setParamMirror(ch, slot, v);
             if (slot >= 0 && slot < 16) session_.channelParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+            // Strata: choosing the trailing "USER" bank opens the user wavetable browser.
+            if (slot == 0 && idx == choicePopup_.numItems - 1) {
+                const Module* m = engine_.module(ch);
+                if (m && std::string(m->id()) == "strata") openStrataUserModal();
+            }
             break;
         case 1:  // ARP
             engine_.setChannelArpParam(ch, slot, v);
             session_.channelArp[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
             break;
-        case 2:  // LFO DEST
-            engine_.setChannelLfoParam(ch, slot, static_cast<double>(idx + 0.5) / 25.0);
-            session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / 25.0f;
+        case 2:  // LFO
+            if (slot % 8 == 0) {  // DEST: keep 25-position mapping
+                engine_.setChannelLfoParam(ch, slot, static_cast<double>(idx + 0.5) / 25.0);
+                session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / 25.0f;
+            } else {  // WAVE / MULT / MODE: N-position mapping
+                engine_.setChannelLfoParam(ch, slot, static_cast<double>(idx + 0.5) / static_cast<double>(N));
+                session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / static_cast<float>(N);
+            }
             break;
         case 3:  // MASTER
             if (slot == 0) {
@@ -1364,6 +1583,9 @@ void ExpanderEditor::applyChoicePopup(int idx) {
                     session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(i)] = (v < 0.0f) ? 0.5f : v;
                 }
                 if (selectedChannel_ == ch && page_ >= pageCount()) page_ = pageCount() - 1;
+                // Install the persisted per-user wavetable onto a newly-swapped Strata module.
+                if (chosenId == "strata" && !session_.strataUserWav.empty())
+                    installStrataUserLibrary(ch);
             }
             break;
         }
@@ -1373,10 +1595,162 @@ case 5: {  // CFG
             if (slot >= 0 && slot < 8) session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / N;
             break;
         }
-default: break;
+        case 6: {  // INSERT param / type selection
+            const int ch = choicePopup_.channel;
+            if (choicePopup_.absSlot < 0) {
+                // Type selection: user picked a new insert TYPE
+                engine_.setTrackInsertType(ch, idx);
+                session_.trackInsertType[static_cast<size_t>(ch)] = idx;
+                // Reset insert params to the musical defaults of the new type.
+                auto specs = TrackInsert::paramSpecs(idx);
+                for (int i = 0; i < 8; ++i) {
+                    const double v = valueToNorm(specs[static_cast<size_t>(i)], specs[static_cast<size_t>(i)].def);
+                    engine_.setTrackInsertParam(ch, i, v);
+                    session_.trackInsertParam[static_cast<size_t>(ch)][static_cast<size_t>(i)] = v;
+                }
+            } else {
+                const int slot = choicePopup_.absSlot;
+                if (slot >= 0 && slot < 8) {
+                    engine_.setTrackInsertParam(ch, slot, static_cast<double>(idx + 0.5) / static_cast<double>(N));
+                    session_.trackInsertParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = static_cast<float>(idx + 0.5) / static_cast<float>(N);
+                }
+            }
+            break;
+        }
+        case 7: {  // TRACK selector: jump to chosen track
+            const int nTrk = std::max(1, session_.profile.activeChannels);
+            if (idx >= 0 && idx < nTrk) {
+                selectedTrack_ = idx;
+                engine_.setFocusTrack(selectedTrack_);
+            }
+            break;
+        }
+        default: break;
     }
     choicePopup_.open = false;
     repaint();
+}
+
+void ExpanderEditor::installStrataUserLibrary(int ch) {
+    if (session_.strataUserWav.empty()) return;
+    Module* m = engine_.module(ch);
+    auto* sm = dynamic_cast<StrataModule*>(m);
+    if (!sm) return;
+    sm->setLibrary(strata::makeLibraryWithUserFile(session_.strataUserWav));
+}
+
+void ExpanderEditor::openStrataUserModal() {
+    strataUserModal_ = true;
+    strataUserCursor_ = 0;
+    strataUserScroll_ = 0;
+    strataUserAuditionTicks_ = 0;
+    strataUserCurrentDir_ = session_.wavetablesDir;  // reset to root wavetables dir
+    refreshStrataUserFiles();
+    loadStrataUserPreview(strataUserCursor_);
+    repaint();
+}
+
+void ExpanderEditor::closeStrataUserModal() {
+    strataUserModal_ = false;
+    strataUserAuditionTicks_ = 0;
+    repaint();
+}
+
+void ExpanderEditor::refreshStrataUserFiles() {
+    strataUserFiles_.clear();
+    strataUserIsDir_.clear();
+    if (session_.wavetablesDir.empty()) return;
+    namespace fs = std::filesystem;
+    try {
+        // Determine current browsing directory.
+        std::string curDir = strataUserCurrentDir_.empty()
+                                 ? session_.wavetablesDir
+                                 : strataUserCurrentDir_;
+        fs::path curPath(curDir);
+        fs::path basePath(session_.wavetablesDir);
+        bool hasParent = false;
+        try {
+            auto rel = fs::relative(curPath, basePath);
+            if (!rel.empty() && rel.string() != ".") hasParent = true;
+        } catch (...) { hasParent = false; }
+        strataUserHasParent_ = hasParent;
+
+        int count = 0;
+        try {
+            for (auto& e : fs::directory_iterator(curPath, fs::directory_options::skip_permission_denied)) {
+                if (count >= 512) break;
+                if (!e.is_regular_file() && !e.is_directory()) continue;
+                auto p = e.path();
+                if (e.is_directory()) {
+                    strataUserFiles_.push_back(p.string());
+                    strataUserIsDir_.push_back(1);
+                } else {
+                    auto ext = p.extension().string();
+                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c){ return std::tolower(c); });
+                    if (ext == ".wav") {
+                        strataUserFiles_.push_back(p.string());
+                        strataUserIsDir_.push_back(0);
+                    }
+                }
+                ++count;
+            }
+        } catch (...) { return; }
+        // If curDir is inside session_.wavetablesDir, prepend ".." parent entry.
+        if (hasParent) {
+            strataUserFiles_.insert(strataUserFiles_.begin(), curPath.parent_path().string());
+            strataUserIsDir_.insert(strataUserIsDir_.begin(), 1);
+        }
+        // Sort: directories first, then files, each alphabetically.
+        std::vector<size_t> order(strataUserFiles_.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            if (strataUserIsDir_[a] != strataUserIsDir_[b]) return strataUserIsDir_[a] > strataUserIsDir_[b];  // dirs first
+            return strataUserFiles_[a] < strataUserFiles_[b];
+        });
+        std::vector<std::string> sortedFiles;
+        std::vector<char> sortedIsDir;
+        sortedFiles.reserve(order.size());
+        sortedIsDir.reserve(order.size());
+        for (size_t i : order) {
+            sortedFiles.push_back(strataUserFiles_[i]);
+            sortedIsDir.push_back(strataUserIsDir_[i]);
+        }
+        strataUserFiles_ = std::move(sortedFiles);
+        strataUserIsDir_ = std::move(sortedIsDir);
+
+        strataUserCursor_ = std::clamp(strataUserCursor_, 0, static_cast<int>(strataUserFiles_.size()) - 1);
+        if (strataUserCursor_ < 0) strataUserCursor_ = 0;
+        loadStrataUserPreview(strataUserCursor_);
+    } catch (...) { return; }
+}
+
+void ExpanderEditor::loadStrataUserPreview(int fileIndex) {
+    namespace fs = std::filesystem;
+    strataUserPreviewData_.clear();
+    strataUserPreviewFrames_ = 0;
+    strataUserPreview_.clear();
+    if (fileIndex < 0 || fileIndex >= (int)strataUserFiles_.size()) {
+        strataUserPreview_ = "(no .wav files)";
+        return;
+    }
+    const std::string& path = strataUserFiles_[static_cast<size_t>(fileIndex)];
+    if (strataUserIsDir_[static_cast<size_t>(fileIndex)] != 0) {
+        strataUserPreview_ = "(folder - press Enter to open)";
+        return;
+    }
+    strataUserPreview_ = fs::path(path).filename().string();
+    std::vector<float> samples;
+    if (!strata::readWavSamples(path, samples)) {
+        strataUserPreview_ += "  (unreadable)";
+        return;
+    }
+    // Build a flattened 64x256 preview for the stacked waveform display.
+    const strata::WavetableBank bank = strata::makeUserBankFromSamples(samples);
+    strataUserPreviewFrames_ = 64;
+    strataUserPreviewData_.resize(static_cast<size_t>(64) * 256);
+    for (int f = 0; f < 64; ++f)
+        for (int i = 0; i < 256; ++i)
+            strataUserPreviewData_[static_cast<size_t>(f) * 256 + i] = bank.data[static_cast<size_t>(f)][static_cast<size_t>(i)];
 }
 
 void ExpanderEditor::drawChoicePopup() {
@@ -1415,6 +1789,137 @@ void ExpanderEditor::drawChoicePopup() {
         }
         addHit(ix, iy, colW, rowH, H_POPUPITEM, i);
     }
+}
+
+void ExpanderEditor::drawStrataUserModal() {
+    namespace fs = std::filesystem;
+    auto P = [&](int x, int y, bool on) {
+        if (x >= 0 && y >= 0 && x < kVW && y < kVH) fb_[static_cast<size_t>(y) * kVW + x] = on;
+    };
+    auto R = [&](int x, int y, int w, int h, bool on) {
+        for (int j = 0; j < h; ++j)
+            for (int i = 0; i < w; ++i) P(x + i, y + j, on);
+    };
+    auto T = [&](int x, int y, const juce::String& s, bool on) {
+        int cx = x;
+        for (int i = 0; i < s.length(); ++i) {
+            const unsigned char* g = findGlyph(s[i]);
+            for (int r = 0; r < 8; ++r)
+                for (int cb = 0; cb < 6; ++cb)
+                    if (g[r] & (1 << (5 - cb))) P(cx + cb, y + r, on);
+            cx += 6;
+        }
+    };
+    const int bx = 10, by = 16, bw = 460, bh = 300;
+    shadow(bx, by, bw, bh);
+    chamfer(bx, by, bw, bh);
+    clearBox(bx + 1, by + 1, bw - 2, bh - 2);
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);  // backdrop closes
+    T(bx + 8, by + 6, "STRATA USER WAVETABLES", true);
+    // [X] close at top-right.
+    R(bx + bw - 22, by + 4, 14, 12, false);
+    T(bx + bw - 18, by + 6, "X", true);
+    addHit(bx + bw - 22, by + 4, 14, 12, H_STRATA_USER_CLOSE, 0);
+    T(bx + 8, by + 17, "SELECT .WAV, THEN [AUDITION] OR [LOAD]", true);
+
+    // Folder bar.
+    juce::String dirLabel = session_.wavetablesDir.empty()
+                                ? juce::String("NO FOLDER SET")
+                                : juce::String(session_.wavetablesDir);
+    if (dirLabel.length() > 44) dirLabel = dirLabel.substring(dirLabel.length() - 44);
+    T(bx + 8, by + 28, juce::String("WT DIR: ") + dirLabel, true);
+    R(bx + bw - 56, by + 26, 46, 12, false);
+    T(bx + bw - 52, by + 28, "[DIR]", true);
+    addHit(bx + bw - 56, by + 26, 46, 12, H_STRATA_USER_DIR, 0);
+    hline(bx + 6, by + 41, bw - 12);
+
+    // Column headers.
+    T(bx + 8, by + 45, "FILES", true);
+    T(bx + 186, by + 45, "PREVIEW", true);
+
+    // Left pane: scrollable file list (y = 72..274).
+    const int lx = bx + 8;
+    const int lw = 166;
+    const int ly = by + 56;
+    const int lh = 202;
+    R(lx, ly - 2, lw, 2, true);
+    const int n = static_cast<int>(strataUserFiles_.size());
+    if (n > 0) strataUserCursor_ = std::clamp(strataUserCursor_, 0, n - 1);
+    const int rows = lh / 10;
+    int scroll = std::clamp(strataUserScroll_, 0, std::max(0, n - rows));
+    for (int r = 0; r < rows; ++r) {
+        const int idx = scroll + r;
+        if (idx >= n) break;
+        const int ry = ly + r * 10;
+        const bool sel = (idx == strataUserCursor_);
+        if (sel) R(lx, ry - 1, lw, 9, true);
+        juce::String name;
+        if (idx == 0 && strataUserHasParent_) name = "..";
+        else name = juce::String(fs::path(strataUserFiles_[static_cast<size_t>(idx)]).filename().string());
+        if (strataUserIsDir_[static_cast<size_t>(idx)] != 0) name = "[" + name + "]";
+        if (name.length() > 22) name = name.substring(0, 20) + "..";
+        T(lx + 2, ry, name, !sel);
+        addHit(lx, ry - 1, lw, 9, H_STRATA_USER_LIST, idx);
+    }
+    if (scroll > 0) T(lx + lw - 8, ly, "^", true);
+    if (scroll + rows < n) T(lx + lw - 8, ly + lh - 10, "v", true);
+    if (n == 0) T(lx + 2, ly, "(no .wav files found)", true);
+
+    // Vertical divider.
+    vline(bx + 180, by + 60, 202);
+
+    // Right pane: preview (x = 196..462).
+    const int px0 = bx + 186;
+    const int py0 = by + 60;
+    const int pw = bw - 186 - 10;
+    const int ph = 172;  // y = 72..242
+    R(px0 - 2, py0 - 2, 2, ph, true);
+    // Stacked waveform preview: 8 horizontal slices of the 64 frames.
+    if (strataUserPreviewFrames_ > 0 && !strataUserPreviewData_.empty()) {
+        const int sliceH = ph / 9;
+        const int sliceW = std::min(pw - 4, 256);
+        for (int f = 0; f < 8; ++f) {
+            const int fy = py0 + 2 + f * sliceH;
+            double peak = 0.0;
+            for (int i = 0; i < 256; ++i)
+                peak = std::max(peak, static_cast<double>(std::fabs(strataUserPreviewData_[static_cast<size_t>(f) * 256 + i])));
+            if (peak < 1e-6) peak = 1.0;
+            int prevX = -1, prevY = 0;
+            for (int i = 0; i < sliceW; ++i) {
+                const double s = strataUserPreviewData_[static_cast<size_t>(f) * 256 +
+                                                          static_cast<size_t>(i * 256 / sliceW)];
+                const int yy = fy + sliceH / 2 + static_cast<int>(s * (sliceH / 2 - 2) / peak);
+                const int xx = px0 + 2 + i;
+                if (prevX >= 0) {
+                    for (int sx = prevX; sx <= xx; ++sx) P(sx, prevY, true);
+                    for (int sy = std::min(prevY, yy); sy <= std::max(prevY, yy); ++sy) P(xx, sy, true);
+                }
+                prevX = xx; prevY = yy;
+            }
+        }
+    }
+    // Selected filename + status line.
+    T(px0, py0 + ph + 6,
+      strataUserPreview_.empty() ? juce::String("(none)") : juce::String(strataUserPreview_.c_str()),
+      true);
+    T(px0, py0 + ph + 18,
+      strataUserAuditionTicks_ > 0 ? juce::String("AUDITIONING (note 60) ...")
+                                   : juce::String("select a file, then [AUDITION] or [LOAD]"),
+      true);
+
+    hline(bx + 6, by + 262, bw - 12);
+
+    // Footer buttons (y = 285..301).
+    const int fy = by + 269;
+    R(bx + 8, fy, 80, 16, false);
+    T(bx + 12, fy + 3, "[AUDITION]", true);
+    addHit(bx + 8, fy, 80, 16, H_STRATA_USER_AUDITION, 0);
+    R(bx + 96, fy, 54, 16, false);
+    T(bx + 100, fy + 3, "[LOAD]", true);
+    addHit(bx + 96, fy, 54, 16, H_STRATA_USER_LOAD, 0);
+    R(bx + bw - 60, fy, 56, 16, false);
+    T(bx + bw - 56, fy + 3, "[CLOSE]", true);
+    addHit(bx + bw - 60, fy, 56, 16, H_STRATA_USER_CLOSE, 0);
 }
 
 int ExpanderEditor::currentMachineChoice() const {
@@ -1584,19 +2089,35 @@ void ExpanderEditor::timerCallback() {
     const uint32_t lb = engine_.lfoLockBlockedSeq();
     if (lb != lastLfoLockBlocked_) { lastLfoLockBlocked_ = lb; lfoLockToast_ = 24; }  // ~0.8s
     if (lfoLockToast_ > 0) --lfoLockToast_;
-    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || palModal_ || help_;
+    const bool modalOpen = choicePopup_.open || presetBrowser_ || ioModal_ || mapModal_ || vizModal_ || optModal_ || palModal_ || help_ || strataUserModal_;
+    // Strata user wavetable audition indicator (~3 s at 30 Hz).
+    if (strataUserAuditionTicks_ > 0) {
+        --strataUserAuditionTicks_;
+        if (strataUserAuditionTicks_ == 0)
+            engine_.auditionNote(selectedChannel_, 60, 0, false);  // NoteOff
+        repaint();
+    }
     // LFO tab CC auto-page flip (channel-scoped: another channel's LFO CC
     // must never flip the page of the channel being viewed).
     const uint32_t lseq = engine_.lfoCcSeq();
-    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (ch == selectedChannel_ && s >= 0 && s < 16) ccFlashLfo_[s] = 1.0f; if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 16) lfoPage_ = (s < 8) ? 0 : 1; }
-    // Visualizer: drain engine taps and advance simulation at 30 Hz (never in paint).
+    if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (ch == selectedChannel_ && s >= 0 && s < 24) ccFlashLfo_[s] = 1.0f; if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 24) { lfoPage_ = s / 8; engine_.setActiveLfoPage(lfoPage_); } }
+    // Visualizer: drain ALL pending engine taps each 30 Hz tick (bounded loop
+    // so vizAudioBuf_ never overflows and PixelVisualizer receives the full
+    // contiguous audio), then advance the simulation once.
     {
         VizNoteEvent notes[64];
-        const size_t nNotes = engine_.popVizNotes(notes, 64);
-        if (nNotes > 0) viz_.pushNotes(notes, nNotes);
-        StereoFrame audio[256];
-        const size_t nAudio = engine_.popVizAudio(audio, 256);
-        if (nAudio > 0) viz_.pushAudio(audio, nAudio, engine_.sampleRate());
+        size_t nNotes;
+        while ((nNotes = engine_.popVizNotes(notes, 64)) > 0)
+            viz_.pushNotes(notes, nNotes);
+        constexpr int kMaxVizFramesPerTick = 8 * 512;  // 4096 @ 48 kHz
+        int drained = 0;
+        StereoFrame audio[512];
+        size_t nAudio;
+        while (drained < kMaxVizFramesPerTick &&
+               (nAudio = engine_.popVizAudio(audio, 512)) > 0) {
+            viz_.pushAudio(audio, nAudio, engine_.sampleRate());
+            drained += static_cast<int>(nAudio);
+        }
         viz_.step(1.0f / 30.0f);
     }
     const Module* modt = engine_.module(selectedChannel_);
@@ -1839,6 +2360,102 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         return true;  // swallow everything else
     }
 
+    // [USER WAVETABLE] modal captures keys while open.
+    if (strataUserModal_) {
+        const int nf = static_cast<int>(strataUserFiles_.size());
+        const int rows = 20;  // matches drawStrataUserModal lh/10 = 202/10
+        if (kc == juce::KeyPress::escapeKey) { closeStrataUserModal(); return true; }
+        if (kc == juce::KeyPress::upKey && nf > 0) {
+            strataUserCursor_ = (strataUserCursor_ + nf - 1) % nf;
+            if (strataUserCursor_ < strataUserScroll_) strataUserScroll_ = strataUserCursor_;
+            if (!strataUserIsDir_[static_cast<size_t>(strataUserCursor_)]) loadStrataUserPreview(strataUserCursor_);
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::downKey && nf > 0) {
+            strataUserCursor_ = (strataUserCursor_ + 1) % nf;
+            if (strataUserCursor_ >= strataUserScroll_ + rows) strataUserScroll_ = strataUserCursor_ - rows + 1;
+            if (!strataUserIsDir_[static_cast<size_t>(strataUserCursor_)]) loadStrataUserPreview(strataUserCursor_);
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::pageUpKey && nf > 0) {
+            strataUserCursor_ = std::max(0, strataUserCursor_ - rows);
+            strataUserScroll_ = std::max(0, strataUserCursor_);
+            if (!strataUserIsDir_[static_cast<size_t>(strataUserCursor_)]) loadStrataUserPreview(strataUserCursor_);
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::pageDownKey && nf > 0) {
+            strataUserCursor_ = std::min(nf - 1, strataUserCursor_ + rows);
+            strataUserScroll_ = std::max(0, strataUserCursor_ - rows + 1);
+            if (!strataUserIsDir_[static_cast<size_t>(strataUserCursor_)]) loadStrataUserPreview(strataUserCursor_);
+            repaint(); return true;
+        }
+        if ((kc == juce::KeyPress::returnKey || kc == ' ') && nf > 0) {
+            if (strataUserIsDir_[static_cast<size_t>(strataUserCursor_)]) {
+                // Dive into directory (or go up if "..").
+                namespace fs = std::filesystem;
+                fs::path curDir = strataUserCurrentDir_.empty() ? session_.wavetablesDir : strataUserCurrentDir_;
+                fs::path newDir = curDir / strataUserFiles_[static_cast<size_t>(strataUserCursor_)];
+                fs::path basePath(session_.wavetablesDir);
+                bool isParent = false;
+                try {
+                    auto rel = fs::relative(newDir, basePath);
+                    if (rel.string() == "..") isParent = true;
+                } catch (...) { isParent = false; }
+                if (isParent) {
+                    strataUserCurrentDir_ = curDir.parent_path().string();
+                    try {
+                        auto rel2 = fs::relative(fs::path(strataUserCurrentDir_), basePath);
+                        if (rel2.string().find("..") != std::string::npos) strataUserCurrentDir_ = basePath.string();
+                    } catch (...) { strataUserCurrentDir_ = basePath.string(); }
+                } else {
+                    strataUserCurrentDir_ = newDir.string();
+                }
+                strataUserCursor_ = 0;
+                strataUserScroll_ = 0;
+                refreshStrataUserFiles();
+                repaint();
+                return true;
+            }
+            session_.strataUserWav = strataUserFiles_[static_cast<size_t>(strataUserCursor_)];
+            installStrataUserLibrary(selectedChannel_);
+            Module* m = engine_.module(selectedChannel_);
+            auto* sm = dynamic_cast<StrataModule*>(m);
+            if (sm) {
+                int N = static_cast<int>(sm->library()->banks.size());
+                const double userNorm = (N - 1 + 0.5) / static_cast<double>(N);
+                engine_.setChannelParam(selectedChannel_, 0, userNorm);
+                engine_.setParamMirror(selectedChannel_, 0, static_cast<float>(userNorm));
+                session_.channelParam[static_cast<size_t>(selectedChannel_)][0] = userNorm;
+            }
+            closeStrataUserModal();
+            return true;
+        }
+        if (kc == juce::KeyPress::backspaceKey) {
+            // Step up one directory level if inside a subfolder.
+            namespace fs = std::filesystem;
+            fs::path curDir = strataUserCurrentDir_.empty() ? session_.wavetablesDir : strataUserCurrentDir_;
+            fs::path basePath(session_.wavetablesDir);
+            bool hasParent = false;
+            try {
+                auto rel = fs::relative(curDir, basePath);
+                if (!rel.empty() && rel.string() != ".") hasParent = true;
+            } catch (...) { hasParent = false; }
+            if (hasParent) {
+                strataUserCurrentDir_ = curDir.parent_path().string();
+                try {
+                    auto rel2 = fs::relative(fs::path(strataUserCurrentDir_), basePath);
+                    if (rel2.string().find("..") != std::string::npos) strataUserCurrentDir_ = basePath.string();
+                } catch (...) { strataUserCurrentDir_ = basePath.string(); }
+                strataUserCursor_ = 0;
+                strataUserScroll_ = 0;
+                refreshStrataUserFiles();
+                repaint();
+            }
+            return true;
+        }
+        return true;
+    }
+
     // [MAP] modal captures keys while open.
     if (mapModal_) {
         if (kc == juce::KeyPress::escapeKey) { closeMapModal(); return true; }
@@ -1959,7 +2576,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         if (left) {
             if (gridCol_ == 0 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
                 if (tab_ == 1) cyclePage(-1);
-                else if (tab_ == 3) lfoPage_ ^= 1;
+                else if (tab_ == 3) { lfoPage_ = (lfoPage_ + 2) % 3; engine_.setActiveLfoPage(lfoPage_); }
                 else if (tab_ == 5) masterPage_ ^= 1;
                 int c2, r2; gridDims(c2, r2);
                 gridCol_ = c2 - 1;
@@ -1970,7 +2587,7 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         } else if (right) {
             if (gridCol_ == cols - 1 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
                 if (tab_ == 1) cyclePage(1);
-                else if (tab_ == 3) lfoPage_ ^= 1;
+                else if (tab_ == 3) { lfoPage_ = (lfoPage_ + 1) % 3; engine_.setActiveLfoPage(lfoPage_); }
                 else if (tab_ == 5) masterPage_ ^= 1;
                 gridCol_ = 0;
                 int c2, r2; gridDims(c2, r2);
@@ -2106,10 +2723,10 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     addHit(388, 0, 88, 16, H_OPT, -1);
 
     // ---- Tabs (y 19..36) ----
-    const char* tabs[6] = {"TRACKS", "SYNTH", "ARP", "LFO", "TRK FX", "MASTER"};
-    const int txs[6] = {3, 49, 89, 117, 145, 191};
-    const int tws[6] = {44, 38, 26, 26, 44, 44};
-    for (int i = 0; i < 6; ++i) {
+    const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "LFO", "FX"};
+    const int txs[5] = {3, 60, 106, 146, 186};
+    const int tws[5] = {55, 44, 38, 38, 44};
+    for (int i = 0; i < 5; ++i) {
         if (i == tab_) rect(txs[i], 19, tws[i], 17);
         else hline(txs[i], 35, tws[i]);
         text(txs[i] + 3, 24, tabs[i]);
@@ -2123,13 +2740,15 @@ void ExpanderEditor::paint(juce::Graphics& g) {
 
     const int bodyY = 40;
     auto lfoBadge = [&](int ch, int slot) -> juce::String {
-        const bool dep = std::fabs(engine_.lfoDepth(ch, 0)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 1)) > 0.001f;
+        const bool dep = std::fabs(engine_.lfoDepth(ch, 0)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 1)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 2)) > 0.001f;
         if (!dep) return juce::String();
         const int d0 = engine_.lfoTargetDest(ch, 0);
         const int d1 = engine_.lfoTargetDest(ch, 1);
+        const int d2 = engine_.lfoTargetDest(ch, 2);
         juce::String s;
         if (d0 == slot + 1 || d0 == 17 + slot) s += engine_.lfoCcLock() ? "L1*" : "L1";
         if (d1 == slot + 1 || d1 == 17 + slot) s += engine_.lfoCcLock() ? "L2*" : "L2";
+        if (d2 == slot + 1 || d2 == 17 + slot) s += engine_.lfoCcLock() ? "L3*" : "L3";
         return s;
     };
     if (tab_ == 0) {
@@ -2217,6 +2836,10 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 drawCcFlashStrata(ccFlashSynth_[idx], cx, cy);
                 addHit(cx, cy + 10, 110, 32, H_PARAM, idx);
             }
+            // [USER...] pill: open the user wavetable browser at any time.
+            rect(6, 322, 84, 14);
+            text(10, 325, "[USER...]");
+            addHit(6, 322, 84, 14, H_STRATA_USER_OPEN, 0);
         } else if (page_ != 2) {
         for (int i = 0; i < 8; ++i) {
             const int col = i % 4, row = i / 4;
@@ -2469,7 +3092,12 @@ const int pc = pageCount();
                 readout = dn;
             } else if (i == 1) {
                 const int wi = std::min(6, static_cast<int>(v * 7.0));
-                drawLfoWave(x, y + 12, 108, 60, wi);
+                // Live PHASE preview: shift the drawn waveform horizontally.
+                double phaseNorm = 0.0;
+                float pv = engine_.lfoMirror(selectedChannel_, base + 5);
+                if (pv < 0.0f) pv = static_cast<float>(session_.channelLfo[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(base + 5)]);
+                phaseNorm = pv;
+                drawLfoWave(x, y + 12, 108, 60, wi, phaseNorm);
                 readout = waveCh[wi];
             } else if (i == 3) {
                 rect(x, y + 12, 108, 60);
@@ -2503,112 +3131,245 @@ const int pc = pageCount();
             drawCcFlash(ccFlashLfo_[base + i], x, y);
             addHit(x, y + 12, 108, 60, H_LFO, base + i);
         }
-        for (int p = 0; p < 2; ++p) {
+        for (int p = 0; p < 3; ++p) {
             const int pipx = 222 + p * 18;
             const int py0 = 322;
-            if (p == lfoPage_) { rect(pipx, py0, 14, 14); text(pipx + 4, py0 + 3, p == 0 ? "1" : "2"); }
+            if (p == lfoPage_) { rect(pipx, py0, 14, 14); text(pipx + 4, py0 + 3, juce::String(p + 1)); }
             else rect(pipx + 1, py0 + 1, 11, 11);
-            addHit(pipx, py0, 15, 15, H_PAGE, 0);
+            addHit(pipx, py0, 15, 15, H_PAGE, p);
         }
     } else if (tab_ == 4) {
-        static const char* insSlotLabels[3] = {"DRV", "CRSH", "FOLD"};
-        const int insT = std::clamp(engine_.trackFxType(selectedTrack_), 0, 2);
-        const char* names[8] = {"LVL", "LOW", "MID", "HI", insSlotLabels[insT], "DLY", "REV", "PAN"};
-        for (int i = 0; i < 8; ++i) {
-            const int col = i % 4, row = i / 4;
-            const int x = 6 + col * 118;
-            const int y = bodyY + row * 126;
-            text(x, y, names[i]);
-            float v = 0.0f;
-            const float mir = engine_.fxMirror(i);
-            if (mir >= 0.0f) v = mir;
-            else {
-                switch (i) {
-                    case 0: v = session_.trackGain[static_cast<size_t>(selectedTrack_)] / 2.0f; break;
-                    case 1: v = (session_.trackLow[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
-                    case 2: v = (session_.trackMid[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
-                    case 3: v = (session_.trackHigh[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
-                    case 4: v = session_.trackDrive[static_cast<size_t>(selectedTrack_)]; break;
-                    case 5: v = session_.trackSendDelay[static_cast<size_t>(selectedTrack_)]; break;
-                    case 6: v = session_.trackSendReverb[static_cast<size_t>(selectedTrack_)]; break;
-                    case 7: v = (session_.trackPan[static_cast<size_t>(selectedTrack_)] + 1.0) / 2.0; break;
-                }
-            }
-            drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 12, 108, 60, v, i);
-            const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)] : v * (i == 0 ? 2.0 : 1.0);
-            text(x, y + 78, juce::String(disp, 2));
-            const juce::String bd = lfoBadge(selectedChannel_, i);
-            if (bd.isNotEmpty()) text(x + 70, y + 78, bd);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
-            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
-                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
-                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
-                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
-            }
-            drawCcFlash(ccFlashTrk_[i], x, y);
-            addHit(x, y + 12, 108, 60, H_FX, i);
-        }
-        static const char* insPill[3] = {"SAT", "CRSH", "FOLD"};
-        rect(6, 322, 84, 14);
-        text(10, 325, juce::String("[INS:") + insPill[insT] + "]");
-        addHit(6, 322, 84, 14, H_TRKFXTYPE, 0);
-        const int nTrk = std::max(1, session_.profile.activeChannels);
-        rect(96, 322, 72, 14);
-        text(100, 325, "[TRK:T" + juce::String(selectedTrack_ + 1) + "]");
-        addHit(96, 322, 72, 14, H_TRACK, (selectedTrack_ + 1) % nTrk);
-    } else {
-        const char* namesA[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMIX", "DLYDAMP", "REVDEC", "REVDAMP"};
-        const char* namesB[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
-        const char** names = (masterPage_ == 0) ? namesA : namesB;
-        const int base = masterPage_ * 8;
-        const int maxSide = session_.profile.activeChannels;
-        auto scsName = [&]() -> juce::String {
-            int src = engine_.masterScSource();
-            if (src <= 0) return "MAIN";
-            if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
-            int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch);
-        };
-        for (int i = 0; i < 8; ++i) {
-            const int col = i % 4, row = i / 4;
-            const int x = 6 + col * 118;
-            const int y = bodyY + row * 126;
-            text(x, y, names[i]);
-            float v = 0.0f;
-            const float mir = engine_.masterMirror(base + i);
-            if (mir >= 0.0f) v = mir;
-            else if (masterPage_ == 0) {
-                switch (i) {
-                    case 0: v = session_.delayDivision / 2.0; break;
-                    case 1: v = session_.delayFeedback / 0.95; break;
-                    case 2: v = session_.delayMix; break;
-                    case 3: v = session_.reverbSize; break;
-                    case 4: v = session_.reverbMix; break;
-                    case 5: v = session_.delayDamping; break;
-                    case 6: v = session_.reverbDecay; break;
-                    case 7: v = session_.reverbDamping; break;
-                }
+        // ---- FX tab: 4 sub-pages (STRIP, INSERT, SEND, COMP) ----
+        const char* subNames[4] = {"1:STRIP", "2:INSERT", "3:SEND", "4:COMP"};
+        const int subX[4] = {6, 126, 246, 366};
+        const int subW = 108;
+        for (int p = 0; p < 4; ++p) {
+            if (p == fxPage_) {
+                for (int yy = 303; yy < 317; ++yy) hline(subX[p], yy, subW);
+                textInv(subX[p] + 4, 306, subNames[p]);
             } else {
-                switch (i) {
-                    case 0: v = engine_.masterScSource() / 32.0; break;
-                    case 1: v = std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0); break;
-                    case 2: v = std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0); break;
-                    case 3: v = session_.masterScHpf / 2000.0; break;
-                    case 4: v = session_.masterCompMix; break;
-                    case 5: v = (session_.masterThreshold + 40.0) / 40.0; break;
-                    case 6: v = (session_.masterRatio - 1.0) / 19.0; break;
-                    case 7: v = (session_.masterGain + 24.0) / 48.0; break;
-                }
+                rect(subX[p], 303, subW, 14);
+                text(subX[p] + 4, 306, subNames[p]);
             }
-            WidgetHint hw = WidgetHint::Level;
-            juce::String readout = juce::String(v, 2);
-            if (masterPage_ == 0) {
-                if (i == 0) { hw = WidgetHint::Choice; 
+            addHit(subX[p], 303, subW, 14, H_FX_PAGE, p);
+        }
+
+        // Solid-fill helper (paint() has no R; rect() is outline-only).
+        auto fillBox = [&](int x, int y, int w, int h) {
+            for (int yy = y; yy < y + h; ++yy)
+                for (int xx = x; xx < x + w; ++xx)
+                    if (xx >= 0 && xx < kVW && yy >= 0 && yy < kVH)
+                        fb_[static_cast<size_t>(yy) * kVW + static_cast<size_t>(xx)] = true;
+        };
+
+        static const char* insSlotLabels[7] = {"SAT", "CRSH", "FOLD", "CHORUS", "PHASER", "FLANGE", "FILTER"};
+
+        if (fxPage_ == 0) {
+            // ---- STRIP: LVL, LOW, MID, HI, INS, DLY, REV, PAN ----
+            const int insT = std::clamp(engine_.trackInsertType(selectedTrack_), 0, 6);
+            const char* names[8] = {"LVL", "LOW", "MID", "HI", insSlotLabels[insT], "DLY", "REV", "PAN"};
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
+                text(x, y, names[i]);
+                float v = 0.0f;
+                const float mir = engine_.fxMirror(i);
+                if (mir >= 0.0f) v = mir;
+                else {
+                    switch (i) {
+                        case 0: v = session_.trackGain[static_cast<size_t>(selectedTrack_)] / 2.0f; break;
+                        case 1: v = (session_.trackLow[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                        case 2: v = (session_.trackMid[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                        case 3: v = (session_.trackHigh[static_cast<size_t>(selectedTrack_)] + 24.0) / 48.0; break;
+                        case 4: v = engine_.insertMirror(selectedTrack_, i); if (v < 0.0f) v = session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(i)]; break;
+                        case 5: v = session_.trackSendDelay[static_cast<size_t>(selectedTrack_)]; break;
+                        case 6: v = session_.trackSendReverb[static_cast<size_t>(selectedTrack_)]; break;
+                        case 7: v = (session_.trackPan[static_cast<size_t>(selectedTrack_)] + 1.0) / 2.0; break;
+                    }
+                }
+                drawWidget(i == 7 ? WidgetHint::Bipolar : WidgetHint::Level, x, y + 12, 108, 60, v, i);
+                const double disp = (i == 7) ? session_.trackPan[static_cast<size_t>(selectedTrack_)] : v * (i == 0 ? 2.0 : 1.0);
+                text(x, y + 78, juce::String(disp, 2));
+                const juce::String bd = lfoBadge(selectedChannel_, i);
+                if (bd.isNotEmpty()) text(x + 70, y + 78, bd);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
+                drawCcFlash(ccFlashTrk_[i], x, y);
+                addHit(x, y + 12, 108, 60, H_FX, i);
+            }
+            // Bottom pills at y=322
+            rect(6, 322, 100, 14);
+            text(10, 325, juce::String("[INS:") + insSlotLabels[insT] + "]");
+            addHit(6, 322, 100, 14, H_FX_INS_TYPE, 0);
+            const int nTrk = std::max(1, session_.profile.activeChannels);
+            rect(110, 322, 72, 14);
+            text(114, 325, "[TRK:T" + juce::String(selectedTrack_ + 1) + "]");
+            addHit(110, 322, 72, 14, H_FX_TRACK, (selectedTrack_ + 1) % nTrk);
+            rect(186, 322, 84, 14);
+            text(190, 325, "[EDIT INS ->]");
+            addHit(186, 322, 84, 14, H_FX_PAGE, 1);
+            const bool bypass = engine_.trackInsertBypass(selectedTrack_);
+            if (bypass) { fillBox(274, 322, 56, 14); textInv(278, 325, "BYPASSED"); }
+            else { rect(274, 322, 56, 14); text(278, 325, "[ACTIVE]"); }
+            addHit(274, 322, 56, 14, H_FX_BYPASS, 0);
+        } else if (fxPage_ == 1) {
+            // ---- INSERT: 8 params from TrackInsert::paramSpecs ----
+            const int insT = std::clamp(engine_.trackInsertType(selectedTrack_), 0, 6);
+            auto specs = TrackInsert::paramSpecs(insT);
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
+                text(x, y, specs[static_cast<size_t>(i)].name);
+                float v = engine_.insertMirror(selectedTrack_, i);
+                if (v < 0.0f) v = static_cast<float>(session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(i)]);
+                if (v < 0.0f) v = 0.5f;
+                WidgetHint hw = specs[static_cast<size_t>(i)].hint;
+                juce::String readout;
+                if (hw == WidgetHint::Choice) {
+                    readout = choiceLabel(specs[static_cast<size_t>(i)], v);
+                    drawChoiceLabel(x, y + 12, 108, 60, readout);
+                } else {
+                    drawWidget(hw, x, y + 12, 108, 60, v, i);
+                    readout = valueReadout(specs[static_cast<size_t>(i)], v);
+                }
+                text(x, y + 78, readout);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
+                drawCcFlash(ccFlashTrk_[i], x, y);
+                addHit(x, y + 12, 108, 60, H_FX, i);
+            }
+            // Bottom pills at y=322
+            rect(6, 322, 100, 14);
+            text(10, 325, juce::String("[INS:") + insSlotLabels[insT] + "]");
+            addHit(6, 322, 100, 14, H_FX_INS_TYPE, 0);
+            const int nTrk = std::max(1, session_.profile.activeChannels);
+            rect(110, 322, 72, 14);
+            text(114, 325, "[TRK:T" + juce::String(selectedTrack_ + 1) + "]");
+            addHit(110, 322, 72, 14, H_FX_TRACK, (selectedTrack_ + 1) % nTrk);
+            const bool bypass = engine_.trackInsertBypass(selectedTrack_);
+            if (bypass) { fillBox(186, 322, 56, 14); textInv(190, 325, "BYPASSED"); }
+            else { rect(186, 322, 56, 14); text(190, 325, "[ACTIVE]"); }
+            addHit(186, 322, 56, 14, H_FX_BYPASS, 0);
+            rect(246, 322, 56, 14);
+            text(250, 325, "[RST]");
+            addHit(246, 322, 56, 14, H_FX_RESET, 0);
+        } else if (fxPage_ == 2) {
+            // ---- SEND: DLYTIME, DLYFB, DLYMIX, REVSIZE, REVMIX, DLYDAMP, REVDEC, REVDAMP ----
+            const char* names[8] = {"DLYTIME", "DLYFB", "DLYMIX", "REVSIZE", "REVMIX", "DLYDAMP", "REVDEC", "REVDAMP"};
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
+                text(x, y, names[i]);
+                float v = 0.0f;
+                const float mir = engine_.masterMirror(i);
+                if (mir >= 0.0f) v = mir;
+                else {
+                    switch (i) {
+                        case 0: v = session_.delayDivision / 2.0f; break;
+                        case 1: v = session_.delayFeedback / 0.95f; break;
+                        case 2: v = session_.delayMix; break;
+                        case 3: v = session_.reverbSize; break;
+                        case 4: v = session_.reverbMix; break;
+                        case 5: v = session_.delayDamping; break;
+                        case 6: v = session_.reverbDecay; break;
+                        case 7: v = session_.reverbDamping; break;
+                        default: v = 0.5f; break;
+                    }
+                }
+                WidgetHint hw = WidgetHint::Level;
+                juce::String readout = juce::String(v, 2);
+                if (i == 0) {
+                    hw = WidgetHint::Choice;
                     double dd = session_.delayDivision;
                     int di = 0; double best = 1e9;
                     for (int k = 0; k < 12; ++k) { double d = std::fabs(kDelayDivisions[k].beats - dd); if (d < best) { best = d; di = k; } }
                     readout = kDelayDivisions[di].label;
                 }
+                if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
+                else drawWidget(hw, x, y + 12, 108, 60, v, i);
+                text(x, y + 78, readout);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
+                drawCcFlash(ccFlashMaster_[i], x, y);
+                addHit(x, y + 12, 108, 60, H_MASTER, i);
+            }
+            // Bottom pills at y=322
+            static const char* dlyLabels[3] = {"CLN", "TAPE", "BBD"};
+            static const char* revLabels[3] = {"HALL", "SPRG", "PLAT"};
+            const int dt = std::clamp(engine_.delayType(), 0, 2);
+            const int rt = std::clamp(engine_.reverbType(), 0, 2);
+            rect(6, 322, 92, 14);
+            text(10, 325, juce::String("[DLY:") + dlyLabels[dt] + "]");
+            addHit(6, 322, 92, 14, H_DLYTYPE, 0);
+            rect(102, 322, 92, 14);
+            text(106, 325, juce::String("[REV:") + revLabels[rt] + "]");
+            addHit(102, 322, 92, 14, H_REVTYPE, 0);
+            rect(198, 322, 64, 14);
+            text(202, 325, session_.delayPingPong ? "DLY:PP" : "DLY:ST");
+            addHit(198, 322, 64, 14, H_PP, 0);
+            const int ch = selectedChannel_;
+            const float dly = engine_.trackSendDelay(ch);
+            const float rev = engine_.trackSendReverb(ch);
+            if (dly <= 0.0f && rev <= 0.0f) {
+                rect(266, 322, 144, 14);
+                text(270, 325, "CH" + juce::String(ch + 1) + " [NO SND -> +35%]");
+                addHit(266, 322, 144, 14, H_MASTERSND, 0);
             } else {
+                juce::String label = "CH" + juce::String(ch + 1) + " [D" +
+                                     juce::String((int)(dly * 100 + 0.5f)) + "% R" +
+                                     juce::String((int)(rev * 100 + 0.5f)) + "%]";
+                rect(266, 322, 144, 14);
+                text(270, 325, label);
+                addHit(266, 322, 144, 14, H_MASTERSND, 0);
+            }
+        } else {
+            // ---- COMP: SCS, C.ATK, C.REL, SC.HPF, C.MIX, THR, RATIO, GAIN ----
+            const char* names[8] = {"SCS", "C.ATK", "C.REL", "SC.HPF", "C.MIX", "THR", "RATIO", "GAIN"};
+            const int maxSide = session_.profile.activeChannels;
+            auto scsName = [&]() -> juce::String {
+                int src = engine_.masterScSource();
+                if (src <= 0) return "MAIN";
+                if (src <= 16) { if (src > maxSide) src = maxSide; return "TRK" + juce::String(src); }
+                int ch = src - 16; if (ch > maxSide) ch = maxSide; return "CH" + juce::String(ch);
+            };
+            for (int i = 0; i < 8; ++i) {
+                const int col = i % 4, row = i / 4;
+                const int x = 6 + col * 118;
+                const int y = bodyY + row * 126;
+                text(x, y, names[i]);
+                float v = 0.0f;
+                const float mir = engine_.masterMirror(8 + i);
+                if (mir >= 0.0f) v = mir;
+                else {
+                    switch (i) {
+                        case 0: v = engine_.masterScSource() / 32.0f; break;
+                        case 1: v = std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0); break;
+                        case 2: v = std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0); break;
+                        case 3: v = session_.masterScHpf / 2000.0f; break;
+                        case 4: v = session_.masterCompMix; break;
+                        case 5: v = (session_.masterThreshold + 40.0f) / 40.0f; break;
+                        case 6: v = (session_.masterRatio - 1.0f) / 19.0f; break;
+                        case 7: v = (session_.masterGain + 24.0f) / 48.0f; break;
+                        default: v = 0.5f; break;
+                    }
+                }
+                WidgetHint hw = WidgetHint::Level;
+                juce::String readout = juce::String(v, 2);
                 switch (i) {
                     case 0: hw = WidgetHint::Choice; readout = scsName(); break;
                     case 1: hw = WidgetHint::Envelope; readout = juce::String(0.5 * std::pow(200.0, v), 1) + "ms"; break;
@@ -2618,70 +3379,22 @@ const int pc = pageCount();
                     case 5: case 6: hw = WidgetHint::Comp; break;
                     default: hw = WidgetHint::Level; break;
                 }
+                if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
+                else drawWidget(hw, x, y + 12, 108, 60, v, 8 + i);
+                text(x, y + 78, readout);
+                if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
+                if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
+                    for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
+                    px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
+                    px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
+                }
+                drawCcFlash(ccFlashMaster_[8 + i], x, y);
+                addHit(x, y + 12, 108, 60, H_MASTER, 8 + i);
             }
-            if (hw == WidgetHint::Choice) drawChoiceLabel(x, y + 12, 108, 60, readout);
-            else drawWidget(hw, x, y + 12, 108, 60, v, base + i);
-            text(x, y + 78, readout);
-            if (focusLevel_ == 1 && gridRow_ == row && gridCol_ == col) rect(x + 48, y + 90, 12, 4);
-            if (focusLevel_ == 2 && gridRow_ == row && gridCol_ == col) {
-                for (int yy = y + 90; yy < y + 94; ++yy) hline(x + 48, yy, 12);
-                px(x + 45, y + 90); px(x + 44, y + 91); px(x + 45, y + 92);
-                px(x + 62, y + 90); px(x + 63, y + 91); px(x + 62, y + 92);
-            }
-            drawCcFlash(ccFlashMaster_[base + i], x, y);
-            addHit(x, y + 12, 108, 60, H_MASTER, base + i);
-        }
-        // Master page blips [A]/[B] sit in the vertical gap between row-2
-        // value labels (~244) and the bottom pills (y=322), centered around
-        // x=222..254 so they never collide with any y=322 pill.
-        for (int p = 0; p < 2; ++p) {
-            const int px0 = 222 + p * 18;
-            const int py0 = 303;
-            if (p == masterPage_) { rect(px0, py0, 14, 14); text(px0 + 4, py0 + 3, p == 0 ? "A" : "B"); }
-            else rect(px0 + 1, py0 + 1, 11, 11);
-            addHit(px0, py0, 15, 15, H_MASTERPAGE, 0);
-        }
-        // Master Page A pills: DLYTYPE, REVTYPE, Send status, and PP/ST
-        // Re-distributed across the 480 px canvas at y=322 with balanced gaps,
-        // now that the [A]/[B] blips live at y=303.
-        if (masterPage_ == 0) {
-            static const char* dlyLabels[3] = {"CLN", "TAPE", "BBD"};
-            static const char* revLabels[3] = {"HALL", "SPRG", "PLAT"};
-            const int dt = std::clamp(engine_.delayType(), 0, 2);
-            const int rt = std::clamp(engine_.reverbType(), 0, 2);
-
-            // y=322 row across 480 px canvas:
-            // [DLY:..] x=4..96     [REV:..] x=104..196     DLY:PP x=204..268
-            // CHn [...] x=332..476  (widest "CH12 [NO SND -> +35%]" = 138 px)
-            rect(4, 322, 92, 14);
-            text(8, 325, juce::String("[DLY:") + dlyLabels[dt] + "]");
-            addHit(4, 322, 92, 14, H_DLYTYPE, 0);
-
-            rect(104, 322, 92, 14);
-            text(108, 325, juce::String("[REV:") + revLabels[rt] + "]");
-            addHit(104, 322, 92, 14, H_REVTYPE, 0);
-
-            // DLY:PP/ST ping-pong toggle pill
-            rect(204, 322, 64, 14);
-            text(208, 325, session_.delayPingPong ? "DLY:PP" : "DLY:ST");
-            addHit(204, 322, 64, 14, H_PP, 0);
-
-            // Send status pill for the currently viewed channel
-            const int ch = selectedChannel_;
-            const float dly = engine_.trackSendDelay(ch);
-            const float rev = engine_.trackSendReverb(ch);
-            if (dly <= 0.0f && rev <= 0.0f) {
-                rect(332, 322, 144, 14);
-                text(336, 325, "CH" + juce::String(ch + 1) + " [NO SND -> +35%]");
-                addHit(332, 322, 144, 14, H_MASTERSND, 0);
-            } else {
-                juce::String label = "CH" + juce::String(ch + 1) + " [D" +
-                                     juce::String((int)(dly * 100 + 0.5f)) + "% R" +
-                                     juce::String((int)(rev * 100 + 0.5f)) + "%]";
-                rect(332, 322, 144, 14);
-                text(336, 325, label);
-                addHit(332, 322, 144, 14, H_MASTERSND, 0);
-            }
+            // Bottom pill: GR readout
+            rect(6, 322, 100, 14);
+            text(10, 325, juce::String("[GR ") + juce::String(engine_.compGainReduction(), 0) + "%]");
+            addHit(6, 322, 100, 14, H_NONE, 0);
         }
     }
 
@@ -2789,6 +3502,7 @@ const int pc = pageCount();
     if (vizModal_) drawVizModal();
     if (optModal_) drawOptModal();
     if (palModal_) drawPalModal();
+    if (strataUserModal_) drawStrataUserModal();
     if (choicePopup_.open) drawChoicePopup();
 
     present(g);
@@ -2813,17 +3527,25 @@ void ExpanderEditor::writeDragToSession(int kind, int slot, float v) {
             if (slot >= 0 && slot < 16) session_.channelParam[static_cast<size_t>(c)][static_cast<size_t>(slot)] = v;
         }
     } else if (kind == 2) {
-        switch (slot) {
-            case 0: session_.trackGain[static_cast<size_t>(t)] = v * 2.0; break;
-            case 1: session_.trackLow[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
-            case 2: session_.trackMid[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
-            case 3: session_.trackHigh[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
-            case 4: session_.trackDrive[static_cast<size_t>(t)] = v; break;
-            case 5: session_.trackSendDelay[static_cast<size_t>(t)] = v; break;
-            case 6: session_.trackSendReverb[static_cast<size_t>(t)] = v; break;
-            case 7: session_.trackPan[static_cast<size_t>(t)] = v * 2.0 - 1.0; break;
-            default: break;
+        if (fxPage_ == 1) {
+            // Insert params (kind 6 logical, but uses H_FX action with slot 0..7)
+            if (slot >= 0 && slot < 8) session_.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(slot)] = v;
+        } else {
+            switch (slot) {
+                case 0: session_.trackGain[static_cast<size_t>(t)] = v * 2.0; break;
+                case 1: session_.trackLow[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+                case 2: session_.trackMid[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+                case 3: session_.trackHigh[static_cast<size_t>(t)] = v * 48.0 - 24.0; break;
+                case 4: session_.trackDrive[static_cast<size_t>(t)] = v; break;
+                case 5: session_.trackSendDelay[static_cast<size_t>(t)] = v; break;
+                case 6: session_.trackSendReverb[static_cast<size_t>(t)] = v; break;
+                case 7: session_.trackPan[static_cast<size_t>(t)] = v * 2.0 - 1.0; break;
+                default: break;
+            }
         }
+    } else if (kind == 6) {
+        // Insert params (explicit kind)
+        if (slot >= 0 && slot < 8) session_.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(slot)] = v;
     } else {
         switch (slot) {
             case 0: session_.delayDivision = v * 2.0; break;
@@ -2861,6 +3583,13 @@ float ExpanderEditor::getParamNorm(int kind, int slot) const {
         if (v < 0.0f) v = 0.5f;
         return std::clamp(v, 0.0f, 1.0f);
     } else if (kind == 2) {
+        if (fxPage_ == 1) {
+            float v = engine_.insertMirror(selectedTrack_, slot);
+            if (v < 0.0f && slot >= 0 && slot < 8)
+                v = static_cast<float>(session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(slot)]);
+            if (v < 0.0f) v = 0.5f;
+            return std::clamp(v, 0.0f, 1.0f);
+        }
         float v = engine_.fxMirror(slot);
         if (v < 0.0f) {
             const int t = selectedTrack_;
@@ -2911,12 +3640,18 @@ float ExpanderEditor::getParamNorm(int kind, int slot) const {
         return std::clamp(v, 0.0f, 1.0f);
     } else if (kind == 4) {
         float v = engine_.lfoMirror(ch, slot);
-        if (v < 0.0f && slot >= 0 && slot < 16) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        if (v < 0.0f && slot >= 0 && slot < 24) v = static_cast<float>(session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
         if (v < 0.0f) v = 0.0f;
         return std::clamp(v, 0.0f, 1.0f);
     } else if (kind == 5) {
         float v = engine_.configMirror(ch, slot);
         if (v < 0.0f && slot >= 0 && slot < 8) v = static_cast<float>(session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)]);
+        if (v < 0.0f) v = 0.5f;
+        return std::clamp(v, 0.0f, 1.0f);
+    } else if (kind == 6) {
+        float v = engine_.insertMirror(selectedTrack_, slot);
+        if (v < 0.0f && slot >= 0 && slot < 8)
+            v = static_cast<float>(session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(slot)]);
         if (v < 0.0f) v = 0.5f;
         return std::clamp(v, 0.0f, 1.0f);
     }
@@ -2948,7 +3683,7 @@ void ExpanderEditor::applyParamNorm(int kind, int slot, float v) {
         engine_.setMasterFxParam(slot, v);
         writeDragToSession(3, slot, v);
     } else if (kind == 4) {
-        if (slot < 0 || slot >= 16) return;
+        if (slot < 0 || slot >= 24) return;
         engine_.setChannelLfoParam(ch, slot, v);
         engine_.setLfoMirror(ch, slot, v);
         session_.channelLfo[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
@@ -2957,6 +3692,10 @@ void ExpanderEditor::applyParamNorm(int kind, int slot, float v) {
         engine_.setChannelConfigParam(ch, slot, v);
         engine_.setConfigMirror(ch, slot, v);
         session_.channelConfigParam[static_cast<size_t>(ch)][static_cast<size_t>(slot)] = v;
+    } else if (kind == 6) {
+        if (slot < 0 || slot >= 8) return;
+        engine_.setTrackInsertParam(selectedTrack_, slot, v);
+        session_.trackInsertParam[static_cast<size_t>(selectedTrack_)][static_cast<size_t>(slot)] = v;
     }
 }
 
@@ -2992,6 +3731,17 @@ void ExpanderEditor::resetParamDefault(int kind, int slot) {
             applyParamNorm(5, slot, static_cast<float>(valueToNorm(ps, ps.def)));
         } else if (slot >= 0 && slot < 8) {
             applyParamNorm(5, slot, 0.5f);
+        }
+    } else if (kind == 6) {
+        if (slot >= 0 && slot < 8) {
+            const int insT = engine_.trackInsertType(selectedTrack_);
+            auto specs = TrackInsert::paramSpecs(insT);
+            const float def = static_cast<float>(valueToNorm(specs[static_cast<size_t>(slot)], specs[static_cast<size_t>(slot)].def));
+            applyParamNorm(6, slot, def);
+            // MIX (slot 7) is shared with STRIP INS (trackDrive / trackMirror_[t][4]); keep them in lockstep.
+            if (slot == 7) {
+                session_.trackDrive[static_cast<size_t>(selectedTrack_)] = def;
+            }
         }
     }
 }
@@ -3033,6 +3783,15 @@ int ExpanderEditor::discreteChoiceCount(int kind, int slot) const {
         if (!m || slot < 0 || slot >= m->numConfigParams()) return 0;
         const ParamSpec& ps = m->configParams()[static_cast<size_t>(slot)];
         if (ps.hint == WidgetHint::Choice) return ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+        return 0;
+    } else if (kind == 6) {
+        const int insT = engine_.trackInsertType(selectedTrack_);
+        auto specs = TrackInsert::paramSpecs(insT);
+        if (slot >= 0 && slot < 8) {
+            const ParamSpec& ps = specs[static_cast<size_t>(slot)];
+            if (ps.hint == WidgetHint::Choice) return ps.numChoices > 0 ? ps.numChoices : choiceCount(ps.name);
+            return 0;
+        }
         return 0;
     }
     return 0;
@@ -3097,7 +3856,7 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ExpanderEditor::handleMouseDown(int x, int y) {
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
     if (modalOpen) {
         dragParam_ = -1;
         for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
@@ -3105,6 +3864,7 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
             if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
                 if (h.action == H_MODAL_BG) {
                     if (palModal_ && editingHexTarget_ != 0) { editingHexTarget_ = 0; repaint(); return; }
+                    if (strataUserModal_) { strataUserModal_ = false; repaint(); return; }
                     const int bx=20,by=42,bw=440,bh=276;
                     if (x < bx || x >= bx+bw || y < by || y >= by+bh) { if (palModal_) palModal_=false; if (optModal_) optModal_=false; repaint(); }
                     return;
@@ -3205,11 +3965,15 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                 session_.channelParam[selectedChannel_][1] = u;
                 repaint(); return;
             }
+            if (h.action == H_FX_INS_TYPE) {
+                if (tryOpenChoicePopup(6, -1, h.x, h.y, h.w, h.h)) return;
+            }
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
                 const int ptab = (h.action == H_PARAM) ? (tab_ == 2 ? 1 : 0)
                               : (h.action == H_LFO) ? 2
                               : (h.action == H_MASTER) ? 3
-                              : (h.action == H_CFG) ? 5 : -1;
+                              : (h.action == H_CFG) ? 5
+                              : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6 : -1;
                 if (ptab >= 0) {
                     const int pslot = h.arg;  // absolute slot
                     if (tryOpenChoicePopup(ptab, pslot, h.x, h.y, h.w, h.h)) return;  // opened, don't scrub
@@ -3225,7 +3989,11 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                     if (m == nullptr || h.arg < 0 || h.arg >= m->numConfigParams()) return;
                 }
                 dragParam_ = h.arg;
-                dragKind_ = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                dragKind_ = (h.action == H_PARAM) ? 1
+                           : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6
+                           : (h.action == H_FX) ? 2
+                           : (h.action == H_MASTER) ? 3
+                           : (h.action == H_CFG) ? 5 : 4;
                 dragStartX_ = x; dragStartY_ = y; dragLastX_ = x; dragLastY_ = y;
                 dragVal_ = getParamNorm(dragKind_, dragParam_);
                 dragMoved_ = false;
@@ -3273,7 +4041,7 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
         session_.channelParam[selectedChannel_][1] = u;
         repaint(); return;
     }
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
     if (modalOpen) return;
     if (dragParam_ < 0) return;
     if (std::abs(x - dragStartX_) > 2 || std::abs(y - dragStartY_) > 2) dragMoved_ = true;
@@ -3304,13 +4072,16 @@ void ExpanderEditor::mouseUp(const juce::MouseEvent& e) {
 
 void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
     const int x = vx(e.x), y = vy(e.y);
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
     if (modalOpen) return;
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
-                const int kind = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                const int kind = (h.action == H_PARAM) ? 1
+                               : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6
+                               : (h.action == H_FX) ? 2
+                               : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
                 const int slot = h.arg;
                 if (h.action == H_PARAM && tab_ == 1) {
                     const Module* m = engine_.module(selectedChannel_);
@@ -3332,15 +4103,19 @@ void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
 
 void ExpanderEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     const int x = vx(e.x), y = vy(e.y);
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
     if (modalOpen) return;
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
-                const int kind = (h.action == H_PARAM) ? 1 : (h.action == H_FX) ? 2 : (h.action == H_MASTER) ? 3 : (h.action == H_CFG) ? 5 : 4;
+                const int kind = (h.action == H_PARAM) ? 1
+                               : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6
+                               : (h.action == H_FX) ? 2
+                               : (h.action == H_MASTER) ? 3
+                               : (h.action == H_CFG) ? 5 : 4;
                 const int slot = h.arg;
-                if (h.action == H_PARAM && tab_ == 1) {
+                if (h.action == H_PARAM && tab_ == 2) {
                     const Module* m = engine_.module(selectedChannel_);
                     if (m != nullptr && m->machineChoiceParamIndex() >= 0 &&
                         !m->isParamSlotActive(slot, currentMachineChoice())) return;

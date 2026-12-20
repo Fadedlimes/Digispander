@@ -41,7 +41,7 @@ VaPolyModule::VaPolyModule() {
         {"RESO",    20, 0.5, 8.5, 2.0, false, WidgetHint::Filter},
         {"ENVMOD",  21, 0.0, 100.0, 40.0, false, WidgetHint::Envelope},
         {"DRIVE",   22, 0.0, 1.0, 0.0, false, WidgetHint::Drive},
-        {"WIDTH",   23, 0.0, 1.0, 0.5, false, WidgetHint::Dial},
+        {"WIDTH",   23, 0.0, 1.0, 0.0, false, WidgetHint::Dial},
         {"ATK",     24, 0.5, 500.0, 5.0, false, WidgetHint::Envelope},
         {"DEC",     25, 5.0, 2000.0, 300.0, false, WidgetHint::Envelope},
         {"SUS",     26, 0.0, 100.0, 70.0, false, WidgetHint::Envelope},
@@ -59,6 +59,12 @@ void VaPolyModule::prepare(double sampleRate, int maxBlock) {
     (void)maxBlock;
     sr_ = sampleRate;
     for (auto& v : voices_) { v.lp.setLowpass(sr_, 3000.0, 2.0); v.lp.reset(); }
+    width_.prepare(sr_);
+}
+
+void VaPolyModule::reset() {
+    for (auto& v : voices_) { v.active = false; v.amp = 0.0; v.flt = 0.0; v.lp.reset(); }
+    width_.reset();
 }
 
 void VaPolyModule::setParam(int index, double norm) {
@@ -179,13 +185,13 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             s += std::tanh(v.lp.process(osc) * drive) * v.amp;
         }
         s *= vol * 0.3;
-        L[i] = static_cast<float>(s * gl);
-        R[i] = static_cast<float>(s * gr);
+        // Apply stereo width via StereoWidener.
+        float outLf = static_cast<float>(s * gl);
+        float outRf = static_cast<float>(s * gr);
+        width_.process(&outLf, &outRf, &outLf, &outRf, 1, width);
+        L[i] = outLf;
+        R[i] = outRf;
     }
-}
-
-void VaPolyModule::reset() {
-    for (auto& v : voices_) { v.active = false; v.amp = 0.0; v.flt = 0.0; v.lp.reset(); }
 }
 
 }  // namespace expander

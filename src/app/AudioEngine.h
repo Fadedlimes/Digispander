@@ -67,10 +67,12 @@ public:
     void setConfigMirror(int ch, int index, float v);
     uint32_t channelNoteCount(int channel) const;
 
-    // Dual per-channel LFO.
+    // Tri per-channel LFO.
     void setChannelLfoParam(int ch, int slot, double norm);
     float lfoMirror(int ch, int slot) const;
     void setLfoMirror(int ch, int slot, float v);
+    void setActiveLfoPage(int p) { activeLfoPage_ = std::clamp(p, 0, 2); }
+    int activeLfoPage() const { return activeLfoPage_; }
     void setLfoCcLock(bool b) { lfoCcLock_.store(b, std::memory_order_relaxed); }
     bool lfoCcLock() const { return lfoCcLock_.load(std::memory_order_relaxed); }
     uint32_t lfoLockBlockedSeq() const { return lfoLockBlockedSeq_.load(std::memory_order_relaxed); }
@@ -99,6 +101,15 @@ public:
     int trackFxType(int track) const;
     void setTrackSendDelay(int track, double s);
     void setTrackSendReverb(int track, double s);
+
+    // ---- Track Insert FX (Drop-In, 7 types x 8 params) ----
+    void setTrackInsertType(int track, int type);
+    int trackInsertType(int track) const;
+    void setTrackInsertParam(int track, int slot, double norm);  // slot 0..7
+    double trackInsertParam(int track, int slot) const;          // normalized 0..1
+    float insertMirror(int track, int slot) const;
+    void setTrackInsertBypass(int track, bool bypass);
+    bool trackInsertBypass(int track) const;
 
     void setDelayTempo(double bpm);
     void setDelayDivision(double d);
@@ -197,6 +208,10 @@ public:
                 float* outLocalL, float* outLocalR,
                 float* outUsbL, float* outUsbR, int frames);
 
+    // Audition: trigger a single NoteOn/NoteOff on a channel for previewing.
+    // Renders one block so the module chain processes the event immediately.
+    void auditionNote(int channel, int note, int velocity, bool on);
+
     void reset();
 
     // Export all live parameters (from the mirrors) back into a Session.
@@ -254,6 +269,7 @@ private:
     std::vector<float> scBuf_;  // pre-allocated mono sidechain detector
     std::vector<float> scBypassL_, scBypassR_;  // SCS T*/C* dry-bypass (post-FX)
     std::vector<float> silent_;  // zero buffer for absent track inputs
+    std::vector<float> extMixL_, extMixR_;  // mixed external track bus for Granular SRC=EXT
     std::vector<MidiEvent> chanEvents_;
     std::vector<MidiEvent> arpEvents_;  // arpeggiator output (preallocated, RT-safe)
     std::vector<MidiEvent> pendingNoteOffs_;  // deferred same-block NoteOffs (min gate)
@@ -288,6 +304,9 @@ private:
     std::atomic<int> trackCcTrack_{-1};
     std::atomic<int> trackCcSlot_{-1};
     std::atomic<unsigned int> trackCcSeq_{0};
+    std::atomic<int> insertCcTrack_{-1};
+    std::atomic<int> insertCcSlot_{-1};
+    std::atomic<unsigned int> insertCcSeq_{0};
     std::atomic<unsigned int> pageFlipSeq_{0};
     std::atomic<int> lastCcNumber_{-1};
     std::array<std::array<int, 16>, kNumChannels> ccMap_;
@@ -298,9 +317,10 @@ private:
     std::atomic<bool> ccPickup_{false};
     std::atomic<uint32_t> pickupBlockedSeq_{0};
     std::array<std::array<bool, 16>, kNumChannels> paramLatched_{};
-    std::array<std::array<bool, 16>, kNumChannels> lfoLatched_{};
+    std::array<std::array<bool, 24>, kNumChannels> lfoLatched_{};
     std::array<std::array<bool, 8>, kNumChannels> arpLatched_{};
     std::array<std::array<bool, 8>, kNumTracks> trackLatched_{};
+    std::array<std::array<bool, 8>, kNumTracks> insertLatched_{};
     std::array<bool, 16> masterLatched_{};
     std::array<std::array<bool, 128>, kNumChannels> hasLastCc_{};
     std::array<std::array<float, 128>, kNumChannels> lastCcSeen_{};  // custom CC per slot (-1 = default)
@@ -310,16 +330,19 @@ private:
     std::array<std::array<std::atomic<float>, 8>, kNumChannels> arpMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumChannels> configMirror_;
     std::array<std::array<std::atomic<float>, 8>, kNumTracks> trackMirror_;
+    std::array<std::array<std::atomic<float>, 8>, kNumTracks> insertMirror_;  // track insert FX params
+    std::array<std::atomic<bool>, kNumTracks> insertBypass_;
     std::array<std::atomic<float>, 16> masterMirror_;
     std::atomic<int> masterScSource_{0};
 
     // Dual LFO mirror + lock + non-destructive base tracking.
-    std::array<std::array<std::atomic<float>, 16>, kNumChannels> lfoMirror_;
+    std::array<std::array<std::atomic<float>, 24>, kNumChannels> lfoMirror_;
     std::atomic<bool> lfoCcLock_{false};
     std::atomic<uint32_t> lfoLockBlockedSeq_{0};
     std::atomic<int> lfoCcSlot_{-1};
     std::atomic<int> lfoCcChannel_{-1};
     std::atomic<uint32_t> lfoCcSeq_{0};
+    int activeLfoPage_ = 0;  // 0 = LFO 1, 1 = LFO 2, 2 = LFO 3
     float baseParam_[kNumChannels][16]{};
     float baseTrack_[kNumTracks][8]{};
     uint16_t prevSynthModMask_[kNumChannels]{};

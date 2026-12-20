@@ -18,6 +18,11 @@ void registerModule(const std::string& id, ModuleFactory factory) {
 std::unique_ptr<Module> createModule(const std::string& id) {
     auto it = registry().find(id);
     if (it == registry().end()) {
+        // Backwards-compat alias: "swarm" sessions now load "complex".
+        if (id == "swarm") {
+            auto cit = registry().find("complex");
+            if (cit != registry().end()) return cit->second();
+        }
         return nullptr;
     }
     return it->second();

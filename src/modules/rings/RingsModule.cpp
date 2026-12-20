@@ -54,6 +54,7 @@ void RingsModule::prepare(double sampleRate, int) {
     resSmooth_ = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
     lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
     lpf_.reset();
+    widthStereo_.prepare(sr_);
 }
 
 void RingsModule::setParam(int index, double norm) {
@@ -97,6 +98,7 @@ void RingsModule::reset() {
     resSmooth_ = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
     lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
     lpf_.reset();
+    widthStereo_.reset();
 }
 
 int RingsModule::audioSourceTrack() const {
@@ -195,7 +197,10 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
         }
         pos += chunk;
     }
-    for (int i=0;i<frames;++i){ L[i]=out[i]; R[i]=out[i]; }
+    // Apply stereo width via StereoWidener (Niemitalo quadrature).
+    float* wL = L;
+    float* wR = R;
+    widthStereo_.process(out.data(), out.data(), wL, wR, frames, static_cast<float>(width_));
 }
 
 }  // namespace expander

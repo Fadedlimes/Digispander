@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "ModuleRegistry.h"
+#include "complex/ComplexModule.h"
 #include "tb303/Tb303Module.h"
 #include "vapoly/VaPolyModule.h"
 #include "fm/FmModule.h"
@@ -17,7 +18,6 @@
 #include "stratim/StratimModule.h"
 #include "superwave/SuperWaveModule.h"
 #include "flute/FluteModule.h"
-#include "swarm/SwarmModule.h"
 #include "sublab/SublabModule.h"
 
 namespace expander {
@@ -37,7 +37,7 @@ void registerBuiltinModules() {
     registerModule("stratim", [] { return std::unique_ptr<Module>(new StratimModule()); });
     registerModule("superwave", [] { return std::unique_ptr<Module>(new SuperWaveModule()); });
     registerModule("flute", [] { return std::unique_ptr<Module>(new FluteModule()); });
-    registerModule("swarm", [] { return std::unique_ptr<Module>(new SwarmModule()); });
+    registerModule("complex", [] { return std::unique_ptr<Module>(new ComplexModule()); });
     registerModule("sublab", [] { return std::unique_ptr<Module>(new SublabModule()); });
 }
 

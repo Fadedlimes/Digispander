@@ -1320,5 +1320,154 @@ TEST(choice_popup_grid_bounds) {
     }
 }
 
+TEST(overwitch_multitrack_master_sc) {
+    registerBuiltinModules();
+    const int frames = 512;
+    AudioEngine e;
+    e.prepare(48000.0, frames);
+    e.setCcPickup(false);
+    e.setMasterFxParam(8, 1.0 / 32.0);  // SCS = TRK1 (1..32)
+    e.setMasterFxParam(11, 0.0);        // SC HPF = 0 Hz (no high-pass on sidechain)
+    e.setMasterFxParam(12, 1.0);        // comp mix
+    e.setMasterFxParam(13, 0.0);        // THR -40 dB
+    e.setMasterFxParam(14, 1.0);        // ratio 20
+    e.setMasterFxParam(9, 0.0);         // ATK 0.5 ms
+    e.setMasterFxParam(10, 0.0);        // REL 15 ms
+
+    // TRK1: loud sine (sidechain source), TRK2: steady sine to be ducked.
+    std::vector<float> t0(static_cast<size_t>(frames)), t1(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double s = std::sin(2.0 * 3.14159265358979323846 * 220.0 * i / 48000.0);
+        t0[static_cast<size_t>(i)] = static_cast<float>(0.9 * s);   // T1 loud (sidechain source)
+        t1[static_cast<size_t>(i)] = static_cast<float>(0.2 * s);   // T2 to be ducked
+    }
+    std::vector<float*> ptrs(32, nullptr);
+    ptrs[0] = t0.data();
+    ptrs[1] = t1.data();
+    std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+    std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+
+    // SCS = TRK1: T1 bypasses the compressor and sums back clean -> output LOUD.
+    e.setMasterFxParam(8, 1.0 / 32.0);  // SCS = TRK1
+    e.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    double pk_bypass = 0.0;
+    for (int i = 0; i < frames; ++i) pk_bypass = std::max(pk_bypass, static_cast<double>(std::fabs(oL[static_cast<size_t>(i)])));
+    CHECK(pk_bypass > 0.3);  // T1 passes through uncompressed
+
+    // trackPeak(0) must register right-channel-only audio too (stereo fix).
+    float pk0 = e.trackPeak(0);
+    CHECK(pk0 > 0.5f);  // T1 is 0.9, peak should reflect it
+
+    // SCS = MAIN: both T1 and T2 are compressed -> output QUIETER than bypass.
+    e.setMasterFxParam(8, 0.0);  // SCS = MAIN
+    std::fill(oL.begin(), oL.end(), 0.0f);
+    std::fill(oR.begin(), oR.end(), 0.0f);
+    e.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+    double pk_main = 0.0;
+    for (int i = 0; i < frames; ++i) pk_main = std::max(pk_main, static_cast<double>(std::fabs(oL[static_cast<size_t>(i)])));
+    CHECK(pk_main > 0.0);
+    CHECK(pk_main < pk_bypass * 0.5);  // sidechain compression cuts output at least in half
+}
+
+TEST(granular_ext_and_freeze_modes) {
+    registerBuiltinModules();
+    const int frames = 1024;
+    std::vector<float> ext(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; ++i)
+        ext[static_cast<size_t>(i)] = 0.4f;  // steady external tone
+    std::vector<float*> ptrs(32, nullptr);
+    ptrs[0] = ext.data();
+
+    MidiEvent note{}; note.type = MidiEvent::NoteOn; note.channel = 1; note.a = 60; note.b = 100;
+
+    // LIVE: SRC=EXT (17), mode=LIVE -> audio passes through grains (needs NoteOn).
+    {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setCcPickup(false);
+        e.setModule(1, createModule("granular"));
+        e.setMidiRx(0);
+        e.setChannelParam(1, 0, 17.0 / 17.0);  // SRC = EXT
+        e.setChannelParam(1, 1, 0.0);          // LIVE
+        std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+        std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+        e.render(ptrs.data(), &note, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        bool anyL = false, anyR = false;
+        for (int i = 0; i < frames; ++i) {
+            anyL = anyL || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
+            anyR = anyR || std::fabs(oR[static_cast<size_t>(i)]) > 1e-5f;
+        }
+        CHECK(anyL);
+        CHECK(anyR);
+    }
+    // THRU: continuous spawn, external audio flows continuously without notes.
+    {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setCcPickup(false);
+        e.setModule(1, createModule("granular"));
+        e.setMidiRx(0);
+        e.setChannelParam(1, 0, 17.0 / 17.0);  // SRC = EXT
+        e.setChannelParam(1, 1, 0.5);          // THRU
+        std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+        std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+        e.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        bool anyL = false;
+        for (int i = 0; i < frames; ++i) anyL = anyL || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
+        CHECK(anyL);
+    }
+    // FRZ: freeze captures buffer; output persists after external input drops to silence.
+    {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setCcPickup(false);
+        e.setModule(1, createModule("granular"));
+        e.setMidiRx(0);
+        e.setChannelParam(1, 0, 17.0 / 17.0);  // SRC = EXT
+        e.setChannelParam(1, 1, 1.0);          // FRZ
+        // First block with external audio + NoteOn: spawn grain reading frozen buffer.
+        std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+        std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+        e.render(ptrs.data(), &note, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        double frozenPk = 0.0;
+        for (int i = 0; i < frames; ++i) frozenPk = std::max(frozenPk, static_cast<double>(std::fabs(oL[static_cast<size_t>(i)])));
+        CHECK(frozenPk > 0.0);
+        // Second block with silence: frozen grain still produces output.
+        std::vector<float> silence(static_cast<size_t>(frames), 0.0f);
+        ptrs[0] = silence.data();
+        std::fill(oL.begin(), oL.end(), 0.0f);
+        std::fill(oR.begin(), oR.end(), 0.0f);
+        e.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        bool grainsPersist = false;
+        for (int i = 0; i < frames; ++i) grainsPersist = grainsPersist || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
+        CHECK(grainsPersist);
+    }
+    // Full Master compressor interaction: EXT feeds granular, SCS = MAIN ducks master.
+    {
+        AudioEngine e;
+        e.prepare(48000.0, frames);
+        e.setCcPickup(false);
+        e.setModule(1, createModule("granular"));
+        e.setMidiRx(0);
+        e.setChannelParam(1, 0, 17.0 / 17.0);  // SRC = EXT
+        e.setChannelParam(1, 1, 0.0);          // LIVE
+        e.setMasterFxParam(8, 0.0);            // SCS = MAIN
+        e.setMasterFxParam(11, 0.0);           // SC HPF = 0 Hz
+        e.setMasterFxParam(12, 1.0);           // comp mix
+        e.setMasterFxParam(13, 0.0);           // THR -40
+        e.setMasterFxParam(14, 1.0);           // ratio 20
+        e.setMasterFxParam(9, 0.0);            // ATK 0.5 ms
+        e.setMasterFxParam(10, 0.0);           // REL 15 ms
+        ptrs[0] = ext.data();  // ensure external audio is connected
+        std::vector<float> oL(static_cast<size_t>(frames)), oR(static_cast<size_t>(frames));
+        std::vector<float> uL(static_cast<size_t>(frames)), uR(static_cast<size_t>(frames));
+        e.render(ptrs.data(), &note, 1, oL.data(), oR.data(), uL.data(), uR.data(), frames);
+        bool any = false;
+        for (int i = 0; i < frames; ++i) any = any || std::fabs(oL[static_cast<size_t>(i)]) > 1e-5f;
+        CHECK(any);
+        CHECK(e.compGainReduction() >= 0.0f);
+    }
+}
+
 }  // namespace
 

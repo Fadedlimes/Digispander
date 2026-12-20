@@ -56,7 +56,7 @@ public:
 private:
     std::shared_ptr<Module> module_;
     Arpeggiator arp_;
-    ModLfo lfos_[2];
+    ModLfo lfos_[3];
     std::vector<MidiEvent> arpEvents_;
     double gain_ = 1.0;
     double pan_ = 0.0;

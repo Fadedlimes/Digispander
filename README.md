@@ -20,14 +20,20 @@ To match Elektron hardware workflow, every sound engine conforms to a strict **2
 - **Page A (Slots 0–7):** Engine-specific synthesis parameters (oscillators, wavetable position, machine types, FM ratios, etc.).
 - **Page B (Slots 8–15):** Standardized melodic envelope and filter controls (Attack, Decay, Sustain, Release, Cutoff, Resonance, Envelope Modulation, Volume).
 
+### The >2-Page Workstation Rule
+Tabs with more than 2 pages use **numbered indicators** (`1`, `2`, `3`, ...) instead of `A`/`B`. This is an immediate visual cue that those tabs are multi-page mouse/keyboard workstations:
+- **`LFO` tab:** `[1][2][3]` indicators for LFO 1, 2, and 3.
+- **`FX` tab:** `1:STRIP | 2:INSERT | 3:SEND | 4:COMP`.
+
 ---
 
-## Sound Engine Lineup (12 Engines)
+## Sound Engine Lineup (16 Engines)
 
 ### Wavetable Synthesis
 - **strata:** 8-voice polyphonic wavetable synthesizer.
   - Features 16 built-in 64-frame banks (8 procedural harmonic/analog banks + 8 curated CC0-1.0 acoustic and morphing banks from AKWF-FREE and WaveEdit-Online).
   - Supports loading custom 256/512/1024/2048-sample single-cycle `.wav` tables from disk.
+  - **1-bit User Wavetable Browser:** folder-by-folder `.wav` navigation with a `[..]` parent entry, 8-slice waveform preview, `[AUDITION]` / `[LOAD]` buttons, and persisted selection across restarts.
   - Bilinear inter-frame and intra-frame morphing with per-sample position smoothing.
   - Per-sample Cytomic Zero-Delay Feedback (ZDF) 2-pole state-variable filter with resonance gain compensation.
   - Stereo detuned unison and an audio-reactive 1-bit 3D isometric waterfall visualizer.
@@ -38,30 +44,35 @@ To match Elektron hardware workflow, every sound engine conforms to a strict **2
 - **monobox:** Elektron Monomachine pure-synthesis module. Provides 8 classic digital synthesis models, including SID-6581 emulation, Superwave SAW, and VO-6 vocal synthesis.
 
 ### Physical Modeling & Macro Oscillators (via Mutable Instruments)
-- **rings:** Polyphonic modal and sympathetic string resonator based on Mutable Instruments Rings. Features 6 resonator models (modal strings, sympathetic strings, modulated/inharmonic strings, 2-op FM, western chords) with up to 4-voice polyphony.
+- **rings:** Polyphonic modal and sympathetic string resonator based on Mutable Instruments Rings. Features 6 resonator models (modal strings, sympathetic strings, modulated/inharmonic strings, 2-op FM, western chords) with up to 4-voice polyphony. Includes `StereoWidener` for true stereo widening.
 - **plaits:** Multi-model macro oscillator based on Mutable Instruments Plaits. Provides 24 distinct synthesis engines covering virtual analog, waveshaping, additive, FM, grain, speech, chords, and physical modeling.
+- **flute:** Steampipe-inspired physical-modeling waveguide flute engine.
 
 ### Classic & Subtractive Synthesizers
 - **tb303:** Acid bassline synthesizer using open303/rosic DSP. Features authentic 18 dB diode ladder emulation, accent dynamics, slide articulation, and square/saw oscillators.
-- **vapoly:** Virtual analog subtractive polyphonic synthesizer. Features multi-waveform primary oscillators, sub-oscillator, detune width, and low-pass filtering with resonance compensation.
-- **superwave:** High-density multi-sawtooth unison synthesizer designed for supersaw pads, stabs, and leads.
+- **vapoly:** Virtual analog subtractive polyphonic synthesizer. Features multi-waveform primary oscillators, sub-oscillator, detune width, and low-pass filtering with resonance compensation. Includes `StereoWidener` (Niemitalo 90° quadrature allpass > 220 Hz, mono sub-bass, mono-sum safe) for true stereo widening.
+- **superwave:** JP-8000-style 7-voice detuned Saw/Square/Triangle unison synthesizer with Szabó center/side `MIX`, continuous analog `DRIFT`, and independent L/R filtering.
 - **fm:** 4-operator algorithmic frequency modulation synthesizer with configurable operator ratios, modulation indices, and feedback loops.
 - **pd:** Dual-waveform phase distortion synthesizer inspired by Casio CZ-series architecture.
-- **stratim** Minitaur/Sirin inspired mono synth.
+- **complex:** West-Coast Complex Oscillator + Buchla Wavefolder + Vactrol Low-Pass Gate (`LIN FM` / `TZFM` / `RM` / `SYNC`, `SYM` asymmetry + DC blocker, `BOTH` / `LPF` / `VCA` / `PLUCK` LPG). Includes `StereoWidener` for true stereo widening.
+- **sublab:** Mono-legato split-band phase-locked sub-bass engine (`85 Hz` HPF upper, Buchla wavefolder, `250 Hz` LR4 crossover + 90° Hilbert width keeping `< 250 Hz` 100% mono). Sub-bass remains mono; `StereoWidener` applied only above 220 Hz.
+- **stratim:** Monophonic wavetable/subtractive synth with a configurable oscillator architecture exposed on its `CFG` page.
 ### Live Audio Granular
-- **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures.
+- **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures. `SRC` supports `INT` (internal buffer), `TRK 1–16` (other Digitakt tracks), and `EXT` (summed external USB/Overwitch bus).
 
 ---
 
 ## Modulation, Arpeggiator & Master Bus
 
-### Dual Mod LFOs (Per Channel)
-Every channel includes two independent modulation LFOs:
+### Triple Mod LFOs (3 Per Channel)
+Every channel includes three independent modulation LFOs (`LFO 1–3`):
 - **7 Waveforms:** Triangle, Sine, Square, Saw Down, Ramp Up, Exponential, and Sample & Hold (Random).
 - **4 Trigger Modes:** Free (continuous), Trig (restarts phase on note), Hold (latches one sample per note), and One (single-cycle shot).
 - **Tempo Sync:** Multipliers from x0.25 to x16 synced to MIDI clock, as well as un-synced free frequency (0.05 to 20 Hz).
 - **Fade Envelope:** Integrated bipolar fade-in / fade-out envelope.
 - **Routing:** Can modulate any of the 16 synth parameters or 8 track FX parameters without altering saved base values.
+- **Live Phase-Shifted Waveform Display:** Each LFO's waveform is rendered in the UI with real-time horizontal phase shift as the `PHASE` parameter changes.
+- **Modulation Badges:** `L1` / `L2` / `L3` badges appear on target parameters indicating which LFO(s) are modulating them.
 
 ### Arpeggiator (Per Channel)
 - **Modes:** Off, On, Hold (latches played notes).
@@ -69,9 +80,19 @@ Every channel includes two independent modulation LFOs:
 - **Clock Sync:** 8 musical divisions (4 bars to 1/32T) with swing (50% to 75%) and octave expansion (1 to 4 octaves).
 - **Cycle Retrigger:** Retriggers slow LFO cycles at sequence step 0 during Hold-Arp playback.
 
+### Consolidated `FX` Tab & Drop-In Insert FX
+Digispander has **5 top-level tabs** (`TRACKS | SYNTH | ARP | LFO | FX`), each with its own page system. The `FX` tab contains **4 numbered sub-pages** (`1:STRIP | 2:INSERT | 3:SEND | 4:COMP`):
+
+**`1:STRIP`** — Per-track channel strip: `LVL`, `LOW`, `MID`, `HI`, `INS` (insert FX select), `DLY`, `REV`, `PAN`.
+
+**`2:INSERT`** — Per-track **8-parameter Drop-In FX workstation** supporting 7 pre-allocated real-time-safe FX types: `SAT`, `CRSH`, `FOLD`, `CHORUS`, `PHASER`, `FLANGE`, `FILTER`. Features unified `[ACTIVE]` / `BYPASSED` bypass state and a `[TRK:Tn]` direct track selector popup for jumping between tracks.
+
+**`3:SEND`** — Master Delay (`CLN` / `TAPE` / `BBD`) + Master Reverb (`HALL` / `SPRG` / `PLAT`).
+
+**`4:COMP`** — Master Sidechain Compressor with `SCS` sidechain source (`MAIN` / `TRK1–16` / `CH1–16`).
+
 ### Track Insert FX (Tracks 1–16)
 - **3-Band EQ:** Parametric mid band plus low-shelf and high-shelf filters.
-- **Overdrive:** Saturation and drive stage for track warmth and distortion.
 - **Routing:** Independent pan, channel level, delay send, and reverb send per track.
 
 ### Shared Master FX & Bus Chain
@@ -96,7 +117,8 @@ Every channel includes two independent modulation LFOs:
   - **SCR Mode (Default):** Incoming MIDI CCs (CC 70–85 / CC 16–31) follow the currently selected UI screen (Synth, Arpeggiator, LFO, Track FX, or Master FX).
   - **SYN Mode:** MIDI CCs remain strictly pinned to channel synth parameters regardless of what tab is on screen.
   - Toggle instantly between modes using the **`C`** key or top-bar control.
-- **Modular 1-Bit Visualizers:** Integrated 30 Hz real-time audio-reactive visualizers, including Conway's Game of Life, Voronoi tessellation, topographic contours, oscilloscopes, and Strata's 3D isometric hidden-line waterfall.
+- **Modular 1-Bit Visualizers:** Integrated 30 Hz real-time audio-reactive visualizers, including Conway's Game of Life, Voronoi tessellation, topographic contours, oscilloscopes, Strata's 3D isometric hidden-line waterfall, and a 1024-pt Radix-2 FFT spectrum/centroid/dominant-frequency visualizer pipeline.
+- **Interactive Choice Dropdown Popups:** Context-sensitive choice popups across `SYNTH`, `ARP`, `LFO`, `FX`, and `CFG` for all discrete parameter selectors.
 - **Palette Editor (`[PAL]`):** Built-in two-tone color customization with live hex editing, slider controls, and an automatic contrast protection guard to prevent unreadable interfaces.
 
 ---
@@ -161,8 +183,8 @@ ctest --test-dir build --output-on-failure
 src/
 ├── app/       # Application lifecycle, JACK/JUCE audio drivers, MIDI routing, session JSON
 ├── core/      # RT-safe engine core, channels, voice runners, ModLfo, Arpeggiator, parameter maps
-├── fx/        # Biquad filters, 3-band EQ, overdrive, ping-pong delay, reverb, master compressor
-├── modules/   # 12 internal sound engines (strata, thump, alloy, monobox, rings, plaits, tb303, etc.)
+├── fx/        # Biquad filters, 3-band EQ, overdrive, ping-pong delay, reverb, master compressor, StereoWidener
+├── modules/   # 16 internal sound engines (strata, thump, alloy, monobox, rings, plaits, tb303, vapoly, superwave, fm, pd, complex, flute, sublab, stratim, granular); md/ and mnm/ are shared DSP helper libraries
 └── ui/        # 1-bit pixel graphics engine, visualizers, popups, and Digispander editor
 third_party/   # Vendored DSP sources (Open303, OP-XY-MNMD, Mutable Instruments)
 tests/         # Automated headless unit, DSP, and MIDI loopback test suites

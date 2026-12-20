@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Expander VERSION 0.1.0 LANGUAGES C CXX)
+project(Expander VERSION 0.8.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,6 +50,7 @@ add_library(expander_core STATIC
     src/fx/Compressor.cpp
     src/fx/Delay.cpp
     src/fx/TrackInsert.cpp
+    src/fx/StereoWidener.cpp
     src/fx/Eq.cpp
     src/fx/Reverb.cpp
     src/modules/RegisterModules.cpp
@@ -116,9 +117,9 @@ add_library(expander_core STATIC
     src/modules/alloy/AlloyModule.cpp
     src/modules/md/MdMachines.cpp
     src/modules/md/MdVoiceRunner.cpp
+    src/modules/complex/ComplexModule.cpp
     src/modules/superwave/SuperWaveModule.cpp
     src/modules/flute/FluteModule.cpp
-    src/modules/swarm/SwarmModule.cpp
     src/modules/sublab/SublabModule.cpp
     src/app/AudioEngine.cpp
     ${ROSIC_SOURCES}
@@ -135,7 +136,7 @@ target_include_directories(expander_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/plaits
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/strata
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/flute
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/swarm
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/complex
     ${CMAKE_CURRENT_SOURCE_DIR}/src/modules/sublab
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/opxy_mnmd/opxy_shim
@@ -195,6 +196,7 @@ endif()
 target_include_directories(Expander PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/fx
 )
 
 target_link_libraries(Expander PRIVATE
@@ -264,8 +266,11 @@ add_executable(expander_tests
     tests/test_md_dsp.cpp
     tests/test_fx_types.cpp
     tests/test_flute.cpp
-    tests/test_swarm.cpp
+    tests/test_complex.cpp
+    tests/test_insert_fx.cpp
     tests/test_sublab.cpp
+    tests/test_superwave.cpp
+    tests/test_strata.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp

@@ -22,6 +22,9 @@ struct WavetableLibrary {
 
 std::shared_ptr<const WavetableLibrary> makeBuiltinLibrary();
 std::shared_ptr<const WavetableLibrary> loadWithUserDir(const std::string& dirPath);
+std::shared_ptr<const WavetableLibrary> makeLibraryWithUserFile(const std::string& wavPath);
+WavetableBank makeUserBankFromSamples(const std::vector<float>& samples);
+bool readWavSamples(const std::string& path, std::vector<float>& samples);
 
 }  // namespace strata
 }  // namespace expander

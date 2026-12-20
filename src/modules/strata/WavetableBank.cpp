@@ -299,5 +299,102 @@ std::shared_ptr<const WavetableLibrary> loadWithUserDir(const std::string& dirPa
     return lib;
 }
 
+namespace {
+void fillBankFromSamples(WavetableBank& bank, const std::vector<float>& samples) {
+    bank.data.assign(64, std::array<float, 256>{});
+    if (samples.empty()) return;
+    int numFrames = (int)samples.size() / 256;
+    if (numFrames < 1) numFrames = 1;
+    if (numFrames > 64) numFrames = 64;
+    for (int f = 0; f < 64; ++f) {
+        int srcFrame = (numFrames > 0) ? (f * numFrames / 64) : 0;
+        if (srcFrame >= numFrames && numFrames > 0) srcFrame = numFrames - 1;
+        float mean = 0.0f;
+        for (int i = 0; i < 256; ++i) {
+            float t = (float)i / 256.0f * 256.0f;
+            int i0 = (int)t;
+            int i1 = (i0 + 1) % 256;
+            float frac = t - (float)i0;
+            int base = (numFrames > 0) ? (srcFrame * 256) : 0;
+            float v0 = (base + i0 < (int)samples.size()) ? samples[base + i0] : 0.0f;
+            float v1 = (base + i1 < (int)samples.size()) ? samples[base + i1] : 0.0f;
+            bank.data[f][i] = v0 * (1.0f - frac) + v1 * frac;
+            mean += bank.data[f][i];
+        }
+        mean /= 256.0f;
+        float peak = 0.0f;
+        for (int i = 0; i < 256; ++i) { bank.data[f][i] -= mean; peak = std::max(peak, std::fabs(bank.data[f][i])); }
+        if (peak > 1e-9f) {
+            float scale = 0.95f / peak;
+            for (int i = 0; i < 256; ++i) bank.data[f][i] *= scale;
+        }
+    }
+}
+}  // namespace
+
+std::shared_ptr<const WavetableLibrary> makeLibraryWithUserFile(const std::string& wavPath) {
+    auto lib = std::make_shared<WavetableLibrary>();
+    auto builtin = makeBuiltinLibrary();
+    for (auto& b : builtin->banks) lib->banks.push_back(b);
+    // Trailing "USER" bank: always present and always valid (never silent).
+    WavetableBank userBank;
+    userBank.name = "USER";
+    bool loaded = false;
+    if (!wavPath.empty()) {
+        std::vector<float> samples;
+        int sr = 44100;
+        if (parseWav(wavPath, samples, sr)) {
+            fillBankFromSamples(userBank, samples);
+            loaded = true;
+        }
+    }
+    // Fallback: clean sine wave so "USER" is never silent even with no/invalid file.
+    if (!loaded) {
+        userBank.data.assign(64, std::array<float, 256>{});
+        for (int f = 0; f < 64; ++f) {
+            float t = (float)f / (float)(WavetableBank::kFrames - 1);
+            for (int i = 0; i < 256; ++i) {
+                float phase = 2.0f * (float)M_PI * (float)i / (float)WavetableBank::kSamples;
+                userBank.data[f][i] = std::sin(phase) * (0.95f + 0.05f * t);
+            }
+            float peak = 0.0f;
+            for (int i = 0; i < 256; ++i) peak = std::max(peak, std::fabs(userBank.data[f][i]));
+            if (peak > 1e-9f) {
+                float scale = 0.95f / peak;
+                for (int i = 0; i < 256; ++i) userBank.data[f][i] *= scale;
+            }
+        }
+    }
+    lib->banks.push_back(userBank);
+    return lib;
+}
+
+bool readWavSamples(const std::string& path, std::vector<float>& samples) {
+    int sr = 44100;
+    return parseWav(path, samples, sr);
+}
+
+WavetableBank makeUserBankFromSamples(const std::vector<float>& samples) {
+    WavetableBank bank;
+    bank.name = "USER";
+    bool loaded = false;
+    if (!samples.empty()) {
+        fillBankFromSamples(bank, samples);
+        loaded = true;
+    }
+    // Fallback: clean sine wave so "USER" is never silent even with no samples.
+    if (!loaded) {
+        bank.data.assign(64, std::array<float, 256>{});
+        for (int f = 0; f < 64; ++f) {
+            float t = (float)f / (float)(WavetableBank::kFrames - 1);
+            for (int i = 0; i < 256; ++i) {
+                float phase = 2.0f * (float)M_PI * (float)i / (float)WavetableBank::kSamples;
+                bank.data[f][i] = std::sin(phase) * (0.95f + 0.05f * t);
+            }
+        }
+    }
+    return bank;
+}
+
 }  // namespace strata
 }  // namespace expander

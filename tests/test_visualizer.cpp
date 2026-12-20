@@ -133,3 +133,65 @@ TEST(visualizer_random_queue_only_among_queued) {
     CHECK(v.activeId() != "dust");
     CHECK(v.activeId() != "off");
 }
+
+namespace {
+
+void feedSine(PixelVisualizer& v, double freqHz, double amp, double sr, int totalFrames) {
+    StereoFrame blk[512];
+    double phase = 0.0;
+    const double step = 2.0 * 3.14159265358979323846 * freqHz / sr;
+    int remaining = totalFrames;
+    while (remaining > 0) {
+        const int n = std::min(remaining, 512);
+        for (int i = 0; i < n; ++i) {
+            const float s = static_cast<float>(amp * std::sin(phase));
+            blk[static_cast<size_t>(i)].l = s;
+            blk[static_cast<size_t>(i)].r = s;
+            phase += step;
+        }
+        v.pushAudio(blk, static_cast<size_t>(n), sr);
+        remaining -= n;
+    }
+}
+
+}  // namespace
+
+TEST(visualizer_80hz_low_band_dominant) {
+    PixelVisualizer v;
+    feedSine(v, 80.0, 0.5, 48000.0, 1600);
+    v.step(1.0f / 30.0f);
+    CHECK(v.lowE() > v.midE() * 2.0f);
+    CHECK(v.lowE() > v.highE() * 2.0f);
+    CHECK(std::fabs(v.dominantHz() - 80.0) < 30.0);
+    CHECK(v.bands()[0] + v.bands()[1] > v.bands()[6] + v.bands()[7]);
+}
+
+TEST(visualizer_1000hz_mid_band_dominant) {
+    PixelVisualizer v;
+    feedSine(v, 1000.0, 0.5, 48000.0, 1600);
+    v.step(1.0f / 30.0f);
+    CHECK(v.midE() > v.lowE() * 2.0f);
+    CHECK(v.midE() > v.highE() * 2.0f);
+    CHECK(std::fabs(v.dominantHz() - 1000.0) < 60.0);
+}
+
+TEST(visualizer_8000hz_high_band_dominant) {
+    PixelVisualizer v;
+    feedSine(v, 8000.0, 0.5, 48000.0, 1600);
+    v.step(1.0f / 30.0f);
+    CHECK(v.highE() > v.lowE() * 2.0f);
+    CHECK(v.highE() > v.midE() * 2.0f);
+    CHECK(std::fabs(v.dominantHz() - 8000.0) < 100.0);
+    CHECK(v.bands()[6] + v.bands()[7] > v.bands()[0] + v.bands()[1]);
+}
+
+TEST(visualizer_zero_crossing_invariance) {
+    PixelVisualizer vA;
+    PixelVisualizer vB;
+    feedSine(vA, 1000.0, 0.5, 48000.0, 480);   // exactly 10 periods -> ends at zero crossing
+    feedSine(vB, 1000.0, 0.5, 48000.0, 492);   // 10.25 periods -> ends near a peak
+    vA.step(1.0f / 30.0f);
+    vB.step(1.0f / 30.0f);
+    CHECK(std::fabs(vA.midE() - vB.midE()) < 0.2f);
+    CHECK(std::fabs(vA.dominantHz() - vB.dominantHz()) < 5.0);
+}

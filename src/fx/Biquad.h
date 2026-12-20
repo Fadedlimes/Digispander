@@ -102,6 +102,38 @@ struct Biquad {
         a2 = (1.0 - alpha) / a0;
     }
 
+    // Standard RBJ bandpass: unity gain at center freq, -3dB at bandwidth = freq/q.
+    void setBandpass(double sr, double freq, double q) {
+        freq = clampFreq(sr, freq);
+        q = clampQ(q);
+        const double w = 2.0 * M_PI * freq / sr;
+        const double c = std::cos(w);
+        const double s = std::sin(w);
+        const double alpha = s / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = s / 2.0 / a0;
+        b1 = 0.0;
+        b2 = -s / 2.0 / a0;
+        a1 = -2.0 * c / a0;
+        a2 = (1.0 - alpha) / a0;
+    }
+
+    // Standard RBJ notch: unity gain except at center freq where gain -> 0.
+    void setNotch(double sr, double freq, double q) {
+        freq = clampFreq(sr, freq);
+        q = clampQ(q);
+        const double w = 2.0 * M_PI * freq / sr;
+        const double c = std::cos(w);
+        const double s = std::sin(w);
+        const double alpha = s / (2.0 * q);
+        const double a0 = 1.0 + alpha;
+        b0 = 1.0 / a0;
+        b1 = -2.0 * c / a0;
+        b2 = 1.0 / a0;
+        a1 = -2.0 * c / a0;
+        a2 = (1.0 - alpha) / a0;
+    }
+
     // First-order allpass: H(z) = (g + z^-1) / (1 + g*z^-1), unity magnitude.
     void setAllpass(double g) {
         g = std::clamp(g, -0.999, 0.999);

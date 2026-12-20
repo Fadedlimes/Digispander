@@ -43,6 +43,7 @@ void StrataModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
     int sz = std::max(maxBlock, 256);
     if ((int)mixL_.size() < sz) { mixL_.assign(sz, 0.0f); mixR_.assign(sz, 0.0f); }
+    if ((int)posBuf_.size() < sz) posBuf_.assign(sz, 0.0f);
     posSmooth_ = (float)normToValue(specs_[1], norm_[1]);
     float vol = (float)normToValue(specs_[15], norm_[15]);
     volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
@@ -154,6 +155,11 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     if ((int)mixL_.size() < frames) { mixL_.assign(frames,0.0f); mixR_.assign(frames,0.0f); }
     std::fill_n(mixL_.data(), frames, 0.0f);
     std::fill_n(mixR_.data(), frames, 0.0f);
+    // Pre-compute smoothed POS once per sample (voice-count independent).
+    for (int i = 0; i < frames; ++i) {
+        posSmooth_ += (posTarget - posSmooth_) * posCoeff;
+        posBuf_[static_cast<size_t>(i)] = posSmooth_;
+    }
     float maxEnv = 0.0f;
     for (int v=0; v<(int)voices_.size(); ++v) {
         if (!voices_[v].active) continue;
@@ -174,9 +180,7 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
                 if (voices_[v].env <= 1e-5f) { voices_[v].env = 0.0f; voices_[v].active = false; continue; }
             }
             if (voices_[v].env > maxEnv) maxEnv = voices_[v].env;
-            posSmooth_ += (posTarget - posSmooth_) * posCoeff;
-            volGainSmooth_ += (volTarget - volGainSmooth_) * volCoeff;
-            float p = posSmooth_ + posEnv * (voices_[v].env - 0.5f) * 0.5f;
+            float p = posBuf_[static_cast<size_t>(i)] + posEnv * (voices_[v].env - 0.5f) * 0.5f;
             p = std::clamp(p, 0.0f, 1.0f);
             float fPos = p * 63.0f;
             int f0 = (int)fPos; int f1 = std::min(63, f0+1); float fFrac = fPos - (float)f0;
@@ -233,6 +237,7 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     float resoTarget = std::clamp(reso, 0.5f, 8.5f);
     const float coeff = 1.0f - std::exp(-1.0f / (0.005f * (float)sr_));
     for (int i = 0; i < frames; ++i) {
+        volGainSmooth_ += (volTarget - volGainSmooth_) * volCoeff;
         cutoffSmooth_ += (cutoffTarget - cutoffSmooth_) * coeff;
         resoSmooth_ += (resoTarget - resoSmooth_) * coeff;
         if (!std::isfinite(cutoffSmooth_)) cutoffSmooth_ = cutoffTarget;

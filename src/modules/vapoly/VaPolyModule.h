@@ -4,6 +4,7 @@
 
 #include "Module.h"
 #include "Biquad.h"
+#include "StereoWidener.h"
 
 namespace expander {
 
@@ -38,6 +39,7 @@ private:
     std::array<double, 16> norm_;
     std::array<Voice, 8> voices_;
     double sr_ = 48000.0;
+    StereoWidener width_;
 };
 
 }  // namespace expander

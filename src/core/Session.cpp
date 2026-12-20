@@ -2,6 +2,7 @@
 
 #include "ModuleRegistry.h"
 #include "ParameterMap.h"
+#include "TrackInsert.h"
 
 namespace expander {
 
@@ -54,7 +55,7 @@ void Session::reset() {
     // LFO defaults: DEST=0, WAVE=0, SPD=0.5, MULT=3/7, FADE=0.5, PHASE=0, MODE=0, DEPTH=0.5.
     constexpr double kLfoDef[8] = {0.0, 0.0, 0.5, 3.0 / 7.0, 0.5, 0.0, 0.0, 0.5};
     for (auto& lfo : channelLfo)
-        for (int i = 0; i < 16; ++i) lfo[static_cast<size_t>(i)] = kLfoDef[i % 8];
+        for (int i = 0; i < 24; ++i) lfo[static_cast<size_t>(i)] = kLfoDef[i % 8];
     for (int c = 0; c < kNumChannels; ++c) {
         auto mod = createModule(channelModule[static_cast<size_t>(c)]);
         for (int i = 0; i < 8; ++i) {
@@ -83,7 +84,15 @@ void Session::reset() {
     trackSendReverb.fill(0.0);
     trackFxType.fill(0);
 
-    delayBpm = 120.0;
+    // Initialize per-track Drop-In FX params to the musical defaults of their
+    // type instead of all zeros (which would silence OUTPUT/MIX).
+    for (int t = 0; t < kNumTracks; ++t) {
+        auto specs = TrackInsert::paramSpecs(trackInsertType[static_cast<size_t>(t)]);
+        for (int i = 0; i < 8; ++i)
+            trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(i)] =
+                valueToNorm(specs[static_cast<size_t>(i)], specs[static_cast<size_t>(i)].def);
+    }
+    trackInsertBypass.fill(false);
     delayDivision = 0.5;
     delayFeedback = 0.35;
     delayDamping = 0.4;

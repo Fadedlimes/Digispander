@@ -74,6 +74,7 @@ public:
     void debugSetMode(int m) { session_.profile = DeviceProfile::forMode(static_cast<DeviceMode>(m)); engine_.setProfile(session_.profile); }
     void debugSetParam(int i, double v) { engine_.setChannelParam(selectedChannel_, i, v); engine_.setParamMirror(selectedChannel_, i, v); }
     void debugSetLfoPage(int p) { lfoPage_ = p; }
+    void debugSetFxPage(int p) { fxPage_ = p; engine_.setActiveTab(uiTabToEngineTab(tab_)); }
     int  debugFocusLevel() const { return focusLevel_; }
     int  debugGridRow() const { return gridRow_; }
     int  debugGridCol() const { return gridCol_; }
@@ -84,7 +85,7 @@ public:
     void debugTimerTick() { timerCallback(); }  // deterministic 30 Hz tick for tests
     float debugCcFlashSynth(int s) const { return (s >= 0 && s < 16) ? ccFlashSynth_[s] : 0.0f; }
     float debugCcFlashArp(int s) const { return (s >= 0 && s < 8) ? ccFlashArp_[s] : 0.0f; }
-    float debugCcFlashLfo(int s) const { return (s >= 0 && s < 16) ? ccFlashLfo_[s] : 0.0f; }
+    float debugCcFlashLfo(int s) const { return (s >= 0 && s < 24) ? ccFlashLfo_[s] : 0.0f; }
     float debugCcFlashTrk(int s) const { return (s >= 0 && s < 8) ? ccFlashTrk_[s] : 0.0f; }
     float debugCcFlashMaster(int s) const { return (s >= 0 && s < 16) ? ccFlashMaster_[s] : 0.0f; }
 
@@ -118,7 +119,7 @@ private:
     void drawCcFlashStrata(float flash, int cx, int cy);
     void drawPdCurve(int x, int y, int w, int h, int type, double amount);
     void drawChoiceLabel(int x, int y, int w, int h, const juce::String& label);
-    void drawLfoWave(int x, int y, int w, int h, int wave);
+    void drawLfoWave(int x, int y, int w, int h, int wave, double phaseNorm = 0.0);
     juce::String choiceLabel(const ParamSpec& ps, float v) const;
     juce::String valueReadout(const ParamSpec& ps, float v) const;
     int currentMachineChoice() const;
@@ -139,6 +140,9 @@ private:
     bool tryOpenModulePopup(int ax, int ay, int aw, int ah);
     void applyChoicePopup(int idx);
     void drawChoicePopup();
+    // Install the persisted per-user wavetable onto any Strata module on the
+    // given channel (message thread; setLibrary is atomic, no audio-thread lock).
+    void installStrataUserLibrary(int ch);
 
     // Coordinate un-projection.
     int vx(int windowX) const;
@@ -178,6 +182,19 @@ private:
     void savePresetNamed();
     void deletePresetAt(int index);
 
+    // Strata user wavetable browser modal.
+    void openStrataUserModal();
+    void closeStrataUserModal();
+    void refreshStrataUserFiles();
+    void loadStrataUserPreview(int fileIndex);
+    void drawStrataUserModal();
+
+    // FX tab sub-pages.
+    void drawFxStrip();
+    void drawFxInsert();
+    void drawFxSend();
+    void drawFxComp();
+
     AudioEngine& engine_;
     Session& session_;
     MidiRingBuffer& midi_;
@@ -204,7 +221,8 @@ private:
     int selectedTrack_ = 0;
     int midiRx_ = 0;  // 0 = omni
     bool usbSend_ = true;
-    int tab_ = 0;     // 0 TRACKS, 1 SYNTH, 2 TRK FX, 3 MASTER
+    int tab_ = 0;     // 0 TRACKS, 1 SYNTH, 2 ARP, 3 LFO, 4 FX
+    int fxPage_ = 0;  // FX tab sub-page: 0 STRIP, 1 INSERT, 2 SEND, 3 COMP
     bool ccFocusScreen_ = true;  // CC:SCRN (true) vs CC:SYNT (false)
     bool flw_ = false;           // FLW auto-follow channel (default OFF)
     bool help_ = false;          // keybind legend overlay
@@ -236,7 +254,7 @@ private:
     // UI thread only. Fixed-size arrays: no allocation in paint/timer paths.
     float ccFlashSynth_[16]{};
     float ccFlashArp_[8]{};
-    float ccFlashLfo_[16]{};
+    float ccFlashLfo_[24]{};
     float ccFlashTrk_[8]{};
     float ccFlashMaster_[16]{};
 
@@ -286,6 +304,19 @@ private:
     int lastSeenCc_ = -1;
     unsigned int lastPageFlip_ = 0;
 
+    // [USER WAVETABLE] Strata user wavetable browser modal.
+    bool strataUserModal_ = false;
+    std::string strataUserCurrentDir_;  // current folder being browsed (resets to session_.wavetablesDir on open)
+    int strataUserCursor_ = 0;
+    int strataUserScroll_ = 0;
+    bool strataUserHasParent_ = false;  // true when a ".." parent entry is present in strataUserFiles_[0]
+    int strataUserAuditionTicks_ = 0;  // 30Hz countdown for auto note-off (21 ticks = ~0.7 s)
+    std::vector<std::string> strataUserFiles_;   // full paths of entries in current dir
+    std::vector<char> strataUserIsDir_;          // parallel flag: true = directory, false = .wav file
+    std::string strataUserPreview_;
+    int strataUserPreviewFrames_ = 0;
+    std::vector<float> strataUserPreviewData_;  // flattened 64*256 preview for the highlighted file
+
     unsigned int lastNoteOn_ = 0;
     unsigned int lastCc_ = 0;
     float noteFlash_ = 0.0f;
@@ -299,19 +330,21 @@ private:
         H_VIZ_BROWSE, H_VIZ_PREV, H_VIZ_NEXT, H_VIZ_Q, H_VIZ_SELECT, H_VIZ_Q_TOGGLE,
         H_VIZ_ALL, H_VIZ_NONE, H_VIZ_CLOSE, H_VIZ_INT, H_PKP, H_OPT, H_LFO, H_STRATA_3D,
         H_CFG,
-        H_POPUP, H_POPUPITEM
+        H_STRATA_USER_OPEN, H_STRATA_USER_LOAD, H_STRATA_USER_CLOSE, H_STRATA_USER_DIR,
+        H_STRATA_USER_LIST, H_STRATA_USER_AUDITION,
+        H_POPUP, H_POPUPITEM,
+        H_FX_PAGE, H_FX_INS_TYPE, H_FX_TRACK, H_FX_BYPASS, H_FX_RESET
     };
 
-    // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 TRK FX,5 MASTER) -> engine activeTab
+    // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 FX) -> engine activeTab
     // (0 SYNTH,1 ARP,2 TRK FX,3 MASTER,4 LFO).
-    static int uiTabToEngineTab(int uiTab) {
+    int uiTabToEngineTab(int uiTab) const {
         switch (uiTab) {
             case 0: return 0;  // TRACKS -> SYNTH
             case 1: return 0;  // SYNTH
             case 2: return 1;  // ARP
             case 3: return 4;  // LFO
-            case 4: return 2;  // TRK FX
-            case 5: return 3;  // MASTER
+            case 4: return fxPage_ == 0 ? 2 : fxPage_ == 1 ? 5 : 3;  // FX: STRIP->2, INSERT->5, SEND/COMP->3
             default: return 0;
         }
     }

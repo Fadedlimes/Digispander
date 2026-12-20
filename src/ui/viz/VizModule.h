@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -18,6 +19,11 @@ struct VizAudioFrame {
     float lowE = 0.0f;
     float midE = 0.0f;
     float highE = 0.0f;
+    // 8 log-spaced perceptual spectrum bands [0..1]:
+    // ~20-60, 60-150, 150-350, 350-800, 800-1.8k, 1.8k-4k, 4k-9k, 9k-20k Hz.
+    std::array<float, 8> bands{};
+    float centroid = 0.0f;  // normalized spectral centroid [0..1]
+    float dominantHz = 0.0f;  // dominant peak frequency in Hz (0 when silent)
     const StereoFrame* history = nullptr;
     size_t historyCount = 0;
     size_t historyHead = 0;

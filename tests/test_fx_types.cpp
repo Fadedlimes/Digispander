@@ -264,7 +264,7 @@ TEST(trackinsert_types_bypass_crush_fold) {
     // Type clamping.
     TrackInsert ti;
     ti.setType(9);
-    CHECK(ti.type() == 2);
+    CHECK(ti.type() == TrackInsert::kNumTypes - 1);
     ti.setType(-2);
     CHECK(ti.type() == 0);
 }

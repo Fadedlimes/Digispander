@@ -6,6 +6,7 @@
 #include "ParameterMap.h"
 #include "vapoly/VaPolyModule.h"
 #include "superwave/SuperWaveModule.h"
+#include "complex/ComplexModule.h"
 #include "fm/FmModule.h"
 #include "pd/PdModule.h"
 #include "granular/GranularModule.h"
@@ -66,4 +67,5 @@ TEST(biquad_reso_bounded) {
     FmModule f; CHECK(peak(f, 13) < 2.0);
     PdModule p; CHECK(peak(p, 5) < 2.0);
     GranularModule g; CHECK(peak(g, 7) < 2.0);
+    ComplexModule cx; CHECK(peak(cx, 13) < 2.0);
 }

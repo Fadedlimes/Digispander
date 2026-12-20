@@ -53,6 +53,7 @@ private:
     std::vector<StrataVoice> voices_;
     double sr_ = 48000.0;
     std::vector<float> mixL_, mixR_;
+    std::vector<float> posBuf_;  // pre-computed per-sample smoothed POS (no heap in process)
     float svfIc1L_ = 0.0f, svfIc2L_ = 0.0f, svfIc1R_ = 0.0f, svfIc2R_ = 0.0f;
     float cutoffSmooth_ = 18000.0f, resoSmooth_ = 0.7f;
     float atk_=0.008f, dec_=0.6f, sus_=0.75f, rel_=0.35f;

@@ -5,6 +5,8 @@
 
 
 
+
+
 #include <algorithm>
 #include <cmath>
 
@@ -47,10 +49,16 @@ void SuperWaveModule::prepare(double sampleRate, int maxBlock) {
     (void)maxBlock;
     sr_ = sampleRate;
     for (auto& v : voices_) {
-        v.lp.setLowpass(sr_, 8000.0, 1.5);
-        v.hp.setHighpass(sr_, 20.0, 0.707);
-        v.lp.reset();
-        v.hp.reset();
+        v.lpL.setLowpass(sr_, 8000.0, 1.5);
+        v.lpR.setLowpass(sr_, 8000.0, 1.5);
+        // HP strips sub-fundamental intermod mud without cutting the fundamental.
+        v.hpL.setHighpass(sr_, std::clamp(0.85 * 440.0, 20.0, 0.42 * sr_), 0.707);
+        v.hpR.setHighpass(sr_, std::clamp(0.85 * 440.0, 20.0, 0.42 * sr_), 0.707);
+        v.lpL.reset();
+        v.lpR.reset();
+        v.hpL.reset();
+        v.hpR.reset();
+        v.driftPhase.fill(0.0);
     }
 }
 
@@ -77,14 +85,37 @@ double SuperWaveModule::polyblep(double t, double dt) const {
     return 0.0;
 }
 
-double SuperWaveModule::oscSample(double phase, double inc, double wave, double shape) const {
-    (void)shape;
+// Bandlimited saw / pulse-width square / warm triangle, equal-power morphed.
+//   wave == 0 : crisp polyBLEP saw
+//   wave == 1 : polyBLEP square with per-voice pulse-width spread (pw)
+//   wave == 2 : warm triangle (tanh soft saturation)
+// pw is the duty cycle (0..1) used only for the square wave.
+double SuperWaveModule::oscSample(double phase, double inc, double wave, double pw) const {
+    // Saw: 2nd-order polyBLEP, DC-free.
     const double saw = 2.0 * phase - 1.0 - polyblep(phase, inc);
-    const double sqr = ((phase < 0.5) ? 1.0 : -1.0) + polyblep(phase, inc) -
-                       polyblep(std::fmod(phase + 0.5, 1.0), inc);
-    const double tri = (phase < 0.5) ? (4.0 * phase - 1.0) : (3.0 - 4.0 * phase);
-    if (wave < 1.0) return saw * (1.0 - wave) + sqr * wave;
-    return sqr * (1.0 - (wave - 1.0)) + tri * (wave - 1.0);
+
+    // Square: 2-edge polyBLEP with arbitrary pulse width pw.
+    double pos = phase - pw;
+    while (pos < 0.0) pos += 1.0;
+    while (pos >= 1.0) pos -= 1.0;
+    double sqr = (pos < 0.5) ? 1.0 : -1.0;
+    sqr += polyblep(pos, inc);                              // rising edge at pw
+    double pos2 = pos - 0.5;
+    while (pos2 < 0.0) pos2 += 1.0;
+    while (pos2 >= 1.0) pos2 -= 1.0;
+    sqr -= polyblep(pos2, inc);                             // falling edge at pw + 0.5
+
+    // Triangle: warm, odd-harmonic-rich, soft-saturated for lush stacks.
+    double tri = (phase < 0.5) ? (4.0 * phase - 1.0) : (3.0 - 4.0 * phase);
+    tri = std::tanh(tri * 1.35) / std::tanh(1.35);
+
+    // Equal-power crossfade between adjacent waveforms (RMS-balanced morph).
+    if (wave < 1.0) {
+        const double th = wave * (M_PI / 2.0);
+        return saw * std::cos(th) + sqr * std::sin(th);
+    }
+    const double th = (wave - 1.0) * (M_PI / 2.0);
+    return sqr * std::cos(th) + tri * std::sin(th);
 }
 
 int SuperWaveModule::allocVoice() {
@@ -127,6 +158,10 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
     const double p3 = std::clamp((voiceCount_ - 5.0) / 2.0, 0.0, 1.0);
     const double wgt[7] = {p1, p2, p3, 1.0, p3, p2, p1};
 
+    // MIX: center-vs-side oscillator balance. Center (k==3) anchored, sides bloom with mix.
+    const double centerGain = 1.0 - 0.45 * mix;
+    const double sideGain = mix;
+
     for (int e = 0; e < n; ++e) {
         const MidiEvent& ev = evts[e];
         if (ev.type == MidiEvent::NoteOn && ev.b > 0) {
@@ -142,13 +177,19 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
                     const double r = static_cast<double>(k) * 0.6180339 + ev.a * 0.0137;
                     v.phase[static_cast<size_t>(k)] = r - std::floor(r);
                     v.driftInc[static_cast<size_t>(k)] = (0.07 + 0.13 * ((k * 0.37) - std::floor(k * 0.37))) / sr_;
+                    v.driftPhase[static_cast<size_t>(k)] = r;  // staggered irrational offset
                 }
-                v.driftPhase = 0.0;
             }
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
             v.res = std::clamp(reso, 0.5, 8.5);
-            v.lp.setLowpass(sr_, v.cut, v.res); if (!sameNote) v.lp.reset();
-            v.hp.setHighpass(sr_, std::clamp(f, 20.0, 0.42 * sr_), 0.707); if (!sameNote) v.hp.reset();
+            v.lpL.setLowpass(sr_, v.cut, v.res);
+            v.lpR.setLowpass(sr_, v.cut, v.res);
+            if (!sameNote) {
+                v.lpL.reset(); v.lpR.reset();
+                v.hpL.setHighpass(sr_, std::clamp(0.85 * f, 20.0, 0.42 * sr_), 0.707);
+                v.hpR.setHighpass(sr_, std::clamp(0.85 * f, 20.0, 0.42 * sr_), 0.707);
+                v.hpL.reset(); v.hpR.reset();
+            }
         } else if (ev.type == MidiEvent::NoteOff || (ev.type == MidiEvent::NoteOn && ev.b == 0)) {
             for (auto& v : voices_) if (v.active && v.note == ev.a) v.active = false;
         }
@@ -164,36 +205,54 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
             v.amp = adsr(v.amp, atk, dec, sus, rel, gate, dt);
             v.flt = adsr(v.flt, atk, dec, sus, rel, gate, dt);
             if (!gate && v.amp < 1e-4) { v.amp = 0.0; v.flt = 0.0; continue; }
-            v.driftPhase += dt;
-            if (v.driftPhase >= 1.0) v.driftPhase -= 1.0;
+
+            // Per-oscillator drift LFO: phase wraps [0,1), sin drives cents.
+            for (int k = 0; k < 7; ++k) {
+                v.driftPhase[static_cast<size_t>(k)] += v.driftInc[static_cast<size_t>(k)];
+                if (v.driftPhase[static_cast<size_t>(k)] >= 1.0) v.driftPhase[static_cast<size_t>(k)] -= 1.0;
+            }
+
             const double targetF = std::clamp(cutoff * std::pow(2.0, v.flt * envAmt * 4.0), 20.0, 0.42 * sr_);
             v.cut += (targetF - v.cut) * (1.0 - std::exp(-dt / 0.020));
-            v.lp.setLowpass(sr_, v.cut, v.res);
+            v.lpL.setLowpass(sr_, v.cut, v.res);
+            v.lpR.setLowpass(sr_, v.cut, v.res);
+
+            // Energy weight per oscillator (center vs side), then normalize once.
+            double sumW = 0.0;
+            for (int k = 0; k < 7; ++k) {
+                const double w = wgt[k];
+                if (w <= 0.0) continue;
+                const double mf = (k == 3) ? centerGain : sideGain;
+                sumW += (w * mf) * (w * mf);
+            }
+            const double ng = 1.0 / std::sqrt(std::max(sumW, 1e-9));
 
             double vl = 0.0, vr = 0.0;
             for (int k = 0; k < 7; ++k) {
                 const double w = wgt[k];
                 if (w <= 0.0) continue;
-                // audible drift LFO (irrational rate) up to ±15 cents
-                const double driftCents = drift * 15.0 * std::sin(2.0 * M_PI * v.driftInc[k] * (i + 1));
+                const double mf = (k == 3) ? centerGain : sideGain;
+                // Audible drift LFO (irrational rate) up to +/-15 cents.
+                const double driftCents = drift * 15.0 * std::sin(2.0 * M_PI * v.driftPhase[static_cast<size_t>(k)]);
                 const double cents = kDetune[k] * 600.0 * spreadCurve + driftCents;
                 const double ratio = std::pow(2.0, cents / 1200.0);
                 double& ph = v.phase[static_cast<size_t>(k)];
                 ph += v.inc * ratio;
                 if (ph >= 1.0) ph -= 1.0;
-                const double s = oscSample(ph, v.inc * ratio, wave_, mix) * w;
+                // Per-osc pulse-width spread across the 7 unison voices.
+                const double pw = 0.5 + (static_cast<double>(k) - 3.0) * 0.032 * (0.25 + 0.75 * detune);
+                const double s = oscSample(ph, v.inc * ratio, wave_, pw) * w * mf;
                 const double pan = kPan[k] * stereo;
                 vl += s * std::sqrt(0.5 * (1.0 - pan));
                 vr += s * std::sqrt(0.5 * (1.0 + pan));
             }
-            const double ng = 1.0 / std::sqrt(std::max(1.0, voiceCount_));
             vl *= ng * v.amp;
             vr *= ng * v.amp;
-            l += v.hp.process(v.lp.process(vl));
-            r += v.hp.process(v.lp.process(vr));
+            l += v.hpL.process(v.lpL.process(vl));
+            r += v.hpR.process(v.lpR.process(vr));
         }
-        // Symmetric L/R gain, then M/S stereo width (WIDTH, slot 13).
-        const double norm = vol * 0.3 / std::sqrt(std::max(1.0, voiceCount_));
+        // Single voice-count normalization (removed the second /sqrt(voiceCount_)).
+        const double norm = vol * 0.3;
         l = std::tanh(l * drive) * norm;
         r = std::tanh(r * drive) * norm;
         const double mid = 0.5 * (l + r);
@@ -204,7 +263,11 @@ void SuperWaveModule::process(const MidiEvent* evts, int n,
 }
 
 void SuperWaveModule::reset() {
-    for (auto& v : voices_) { v.active = false; v.amp = 0.0; v.flt = 0.0; v.phase.fill(0.0); v.lp.reset(); v.hp.reset(); }
+    for (auto& v : voices_) {
+        v.active = false; v.amp = 0.0; v.flt = 0.0; v.phase.fill(0.0);
+        v.driftInc.fill(0.0); v.driftPhase.fill(0.0);
+        v.lpL.reset(); v.lpR.reset(); v.hpL.reset(); v.hpR.reset();
+    }
 }
 
 }  // namespace expander

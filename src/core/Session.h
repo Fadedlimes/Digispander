@@ -15,7 +15,7 @@ struct Session {
     std::array<std::string, kNumChannels> channelModule;
     std::array<std::array<double, 16>, kNumChannels> channelParam{};
     std::array<std::array<double, 8>, kNumChannels> channelArp{};  // Page-C arpeggiator
-    std::array<std::array<double, 16>, kNumChannels> channelLfo{};  // dual per-channel LFO
+    std::array<std::array<double, 24>, kNumChannels> channelLfo{};  // tri per-channel LFO
     std::array<std::array<double, 8>, kNumChannels> channelConfigParam{};  // optional config params
     bool lfoCcLock = false;
     std::array<std::array<int, 16>, kNumChannels> customCcMap{};  // MIDI-learn CC per slot (-1 = default)
@@ -33,6 +33,11 @@ struct Session {
     std::array<double, kNumTracks> trackSendDelay{};
     std::array<double, kNumTracks> trackSendReverb{};
     std::array<int, kNumTracks> trackFxType{};  // per-track insert: 0=SAT,1=CRUSH,2=FOLD
+    std::array<int, kNumTracks> trackInsertType{};  // per-track insert type: 0..6
+
+    // Drop-In Track Insert FX (7 types x 8 params, per-track).
+    std::array<std::array<double, 8>, kNumTracks> trackInsertParam{};
+    std::array<bool, kNumTracks> trackInsertBypass{};
 
     double delayBpm = 120.0;
     double delayDivision = 0.5;
@@ -68,6 +73,7 @@ struct Session {
     std::string customFg = "#73D0FF";
     std::string recordingsDir;
     std::string wavetablesDir;
+    std::string strataUserWav;
 
     // Visualizer selection + random queue.
     std::string vizId = "gol";

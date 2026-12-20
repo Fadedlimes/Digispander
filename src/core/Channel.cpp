@@ -33,6 +33,7 @@ void Channel::prepare(double sampleRate, int maxBlock) {
     arp_.prepare(sampleRate);
     lfos_[0].prepare(sampleRate);
     lfos_[1].prepare(sampleRate);
+    lfos_[2].prepare(sampleRate);
     auto mod = modulePtr();
     if (mod) {
         mod->prepare(sampleRate, maxBlock);
@@ -92,6 +93,7 @@ void Channel::reset() {
     arp_.reset();
     lfos_[0].reset();
     lfos_[1].reset();
+    lfos_[2].reset();
     auto mod = modulePtr();
     if (mod && arpNote >= 0) {
         MidiEvent off{};

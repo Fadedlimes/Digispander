@@ -4,6 +4,7 @@
 
 #include "Biquad.h"
 #include "Module.h"
+#include "StereoWidener.h"
 
 #include "rings/dsp/part.h"
 #include "rings/dsp/patch.h"
@@ -58,6 +59,7 @@ private:
     double cutSmooth_ = 18000.0;
     double resSmooth_ = 0.7;
     float width_ = 0.8f;
+    StereoWidener widthStereo_;
     int model_ = 0;
 };
 
