@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -83,7 +84,7 @@ TEST(strata_make_library_with_user_file_empty_adds_user_slot) {
 }
 
 TEST(strata_make_library_with_user_file_loads_wav) {
-    const std::string path = "/tmp/expander_strata_test.wav";
+    const std::string path = (std::filesystem::temp_directory_path() / "expander_strata_test.wav").string();
     CHECK(writeTestWav(path, 440.0, 48000, 256 * 8));
     auto lib = makeLibraryWithUserFile(path);
     const int builtin = static_cast<int>(makeBuiltinLibrary()->banks.size());
@@ -95,10 +96,11 @@ TEST(strata_make_library_with_user_file_loads_wav) {
     for (const auto& frame : user.data)
         for (float s : frame) peak = std::max(peak, static_cast<double>(std::fabs(s)));
     CHECK(peak > 0.5);
+    std::filesystem::remove(path);
 }
 
 TEST(strata_make_library_with_user_file_invalid_path_falls_back) {
-    auto lib = makeLibraryWithUserFile("/tmp/expander_strata_does_not_exist.wav");
+    auto lib = makeLibraryWithUserFile((std::filesystem::temp_directory_path() / "expander_strata_does_not_exist.wav").string());
     const int builtin = static_cast<int>(makeBuiltinLibrary()->banks.size());
     CHECK(static_cast<int>(lib->banks.size()) == builtin + 1);
     CHECK(lib->banks[static_cast<size_t>(builtin)].name == "USER");

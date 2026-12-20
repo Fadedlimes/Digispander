@@ -549,7 +549,8 @@ int main() {
         CHECK(std::fabs(eng.paramMirror(0, 0) - (2 + 0.5f) / 5.0f) < 1e-4f);
 
         // (b) MASTER Page B SCS
-        ed.debugConfigure(5, 0, 1, 0, "");
+        ed.debugConfigure(4, 0, 1, 0, "");
+        ed.debugSetFxPage(3);
         ed.paint(g);
         // SCS at page1 i=0: x=6,y=52
         ed.debugMouseDown(6 + 5, 40 + 12 + 5);
@@ -1191,8 +1192,9 @@ int main() {
         CHECK(std::fabs(ed.debugCcFlashTrk(2) - 1.0f) < 1e-6f);
         ed.paint(g);
 
-        // MASTER (UI tab 5 -> engine tab 3)
-        ed.debugConfigure(5, 0, 0, 0, "");
+        // MASTER (UI tab 4 FX -> engine tab 3)
+        ed.debugConfigure(4, 0, 0, 0, "");
+        ed.debugSetFxPage(2);
         renderCc(0, 85, 64);  // slot 15
         CHECK(eng.masterCcSeq() >= 1);
         CHECK(eng.masterCcSlot() == 15);
@@ -1215,7 +1217,7 @@ int main() {
         CHECK(ed.debugCcFlashLfo(1) == 0.0f);
         CHECK(ed.debugCcFlashTrk(2) == 0.0f);
         CHECK(ed.debugCcFlashMaster(15) == 0.0f);
-        for (int tab = 0; tab < 6; ++tab) {
+        for (int tab = 0; tab < 5; ++tab) {
             ed.debugConfigure(tab, 0, 0, 0, "");
             ed.paint(g);
             ed.debugTimerTick();
