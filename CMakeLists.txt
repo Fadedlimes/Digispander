@@ -173,6 +173,9 @@ target_sources(Expander PRIVATE
     src/app/PresetStore.cpp
     src/app/SessionRecorder.cpp
     src/ui/ExpanderEditor.cpp
+    src/ui/ExpanderEditorDraw.cpp
+    src/ui/ExpanderEditorModals.cpp
+    src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp
@@ -312,6 +315,9 @@ target_sources(expander_juce_test PRIVATE
     src/app/SessionJson.cpp
     src/app/SessionRecorder.cpp
     src/ui/ExpanderEditor.cpp
+    src/ui/ExpanderEditorDraw.cpp
+    src/ui/ExpanderEditorModals.cpp
+    src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
     src/ui/viz/VizRegistry.cpp
