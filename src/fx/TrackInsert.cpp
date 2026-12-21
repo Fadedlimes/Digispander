@@ -137,6 +137,9 @@ void TrackInsert::setType(int type) {
     std::fill(std::begin(apRX1_), std::end(apRX1_), 0.0);
     std::fill(std::begin(apRY1_), std::end(apRY1_), 0.0);
     dcLx1_ = dcLy1_ = 0.0; dcRx1_ = dcRy1_ = 0.0;
+    crushRng_ = 0x12345678u;
+    crushCounterL_ = crushCounterR_ = 0;
+    crushHoldL_ = crushHoldR_ = 0.0;
 }
 
 void TrackInsert::setBypass(bool b) { bypass_ = b; }
@@ -209,6 +212,9 @@ void TrackInsert::reset() {
     std::fill(std::begin(apRX1_), std::end(apRX1_), 0.0);
     std::fill(std::begin(apRY1_), std::end(apRY1_), 0.0);
     dcLx1_ = dcLy1_ = 0.0; dcRx1_ = dcRy1_ = 0.0;
+    crushRng_ = 0x12345678u;
+    crushCounterL_ = crushCounterR_ = 0;
+    crushHoldL_ = crushHoldR_ = 0.0;
 }
 
 void TrackInsert::process(float* L, float* R, int frames) {
@@ -236,7 +242,8 @@ void TrackInsert::process(float* inL, float* inR, float* outL, float* outR, int 
     // so keep vol = 1.0 there (no output attenuation from that param).
     double vol = 1.0;
     if (type_ <= 2) {
-        vol = std::pow(10.0, p_[6] / 20.0);
+        const double outDb = -60.0 + p_[6] * 60.0;
+        vol = (outDb <= -59.9) ? 0.0 : std::pow(10.0, outDb / 20.0);
     }
 
     switch (type_) {
@@ -289,13 +296,24 @@ void TrackInsert::process(float* inL, float* inR, float* outL, float* outR, int 
                 double r = hpfR_.process(rawR);
                 l = std::tanh(l * drive);
                 r = std::tanh(r * drive);
+                // Compute decimator step with optional jitter perturbation (xorshift32).
+                double stepRate = rate;
+                if (jitter > 1e-6) {
+                    crushRng_ ^= crushRng_ << 13;
+                    crushRng_ ^= crushRng_ >> 17;
+                    crushRng_ ^= crushRng_ << 5;
+                    const double rSigned = (static_cast<double>(crushRng_) / 4294967296.0) * 2.0 - 1.0;
+                    stepRate = rate * (1.0 + jitter * 0.5 * rSigned);
+                    if (stepRate < 1.0) stepRate = 1.0;
+                }
+                const int step = std::max(1, (int)std::lround(stepRate));
                 if (crushCounterL_ <= 0) {
-                    crushCounterL_ = std::max(1, (int)std::lround(rate));
+                    crushCounterL_ = step;
                     double qL = std::fabs(rawL) < 1e-4 ? 0.0 : std::round(l / qStep) * qStep;
                     crushHoldL_ = std::clamp(qL, -1.0, 1.0);
                 }
                 if (crushCounterR_ <= 0) {
-                    crushCounterR_ = std::max(1, (int)std::lround(rate));
+                    crushCounterR_ = step;
                     double qR = std::fabs(rawR) < 1e-4 ? 0.0 : std::round(r / qStep) * qStep;
                     crushHoldR_ = std::clamp(qR, -1.0, 1.0);
                 }

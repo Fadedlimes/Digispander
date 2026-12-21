@@ -298,3 +298,78 @@ TEST(insert_settype_no_stale_state) {
     double rmsOut = rms(L2);
     CHECK(rmsOut > 0.01);  // chorus should produce output
 }
+
+// ---- OUTPUT dB scaling: slot 6 maps [0,1] -> -60..0 dB for SAT/CRSH/FOLD ----
+TEST(insert_output_db_scaling) {
+    for (int t = 0; t < 3; ++t) {  // SAT=0, CRUSH=1, FOLD=2
+        // OUTPUT=0.0 => -60 dB => silent with MIX=1.0
+        {
+            TrackInsert ti;
+            ti.setType(t);
+            ti.setAmount(1.0);
+            for (int p = 0; p < 8; ++p) ti.setParam(p, 0.5);
+            ti.setParam(6, 0.0);  // OUTPUT = -60 dB
+            ti.setParam(7, 1.0);  // MIX = 1.0
+            std::vector<float> in(512);
+            for (int i = 0; i < 512; ++i)
+                in[static_cast<size_t>(i)] = 0.5f * std::sin(i * 0.1f);
+            std::vector<float> L, R;
+            renderInsert(ti, in, L, R);
+            double r = rms(L);
+            CHECK(r < 1e-6);  // -60 dB should be silent
+        }
+        // OUTPUT=1.0 => 0 dB => audible with MIX=1.0
+        {
+            TrackInsert ti;
+            ti.setType(t);
+            ti.setAmount(1.0);
+            for (int p = 0; p < 8; ++p) ti.setParam(p, 0.5);
+            ti.setParam(6, 1.0);  // OUTPUT = 0 dB
+            ti.setParam(7, 1.0);  // MIX = 1.0
+            std::vector<float> in(512);
+            for (int i = 0; i < 512; ++i)
+                in[static_cast<size_t>(i)] = 0.5f * std::sin(i * 0.1f);
+            std::vector<float> L, R;
+            renderInsert(ti, in, L, R);
+            double r = rms(L);
+            CHECK(r > 0.01);  // 0 dB should be audible
+        }
+    }
+}
+
+// ---- CRSH jitter: JITTER=0 vs JITTER=1 produce distinct output on sine wave ----
+TEST(insert_crush_jitter_distinct) {
+    TrackInsert ti0, ti1;
+    ti0.setType(1);  // CRUSH
+    ti0.setAmount(1.0);
+    ti0.setParam(2, 0.0);   // JITTER = 0.0
+    ti0.setParam(7, 1.0);   // MIX = 1.0
+    ti1.setType(1);  // CRUSH
+    ti1.setAmount(1.0);
+    ti1.setParam(2, 1.0);   // JITTER = 1.0
+    ti1.setParam(7, 1.0);   // MIX = 1.0
+    std::vector<float> in(4800);
+    for (int i = 0; i < 4800; ++i)
+        in[static_cast<size_t>(i)] = 0.5f * std::sin(i * 0.05f);
+    std::vector<float> L0, R0, L1, R1;
+    renderInsert(ti0, in, L0, R0);
+    renderInsert(ti1, in, L1, R1);
+    CHECK(allFinite(L0));
+    CHECK(allFinite(L1));
+    double r0 = rms(L0), r1 = rms(L1);
+    CHECK(std::fabs(r0 - r1) > 1e-3);  // jitter should change output
+}
+
+// ---- CRSH jitter: exact zero on silent input with JITTER=1.0 ----
+TEST(insert_crush_jitter_silent) {
+    TrackInsert ti;
+    ti.setType(1);  // CRUSH
+    ti.setAmount(1.0);
+    ti.setParam(2, 1.0);   // JITTER = 1.0
+    ti.setParam(7, 1.0);   // MIX = 1.0
+    std::vector<float> in(512, 0.0f);
+    std::vector<float> L, R;
+    renderInsert(ti, in, L, R);
+    for (float x : L) CHECK(x == 0.0f);
+    for (float x : R) CHECK(x == 0.0f);
+}

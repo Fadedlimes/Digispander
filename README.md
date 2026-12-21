@@ -55,7 +55,7 @@ Tabs with more than 2 pages use **numbered indicators** (`1`, `2`, `3`, ...) ins
 - **fm:** 4-operator algorithmic frequency modulation synthesizer with configurable operator ratios, modulation indices, and feedback loops.
 - **pd:** Dual-waveform phase distortion synthesizer inspired by Casio CZ-series architecture.
 - **complex:** West-Coast Complex Oscillator + Buchla Wavefolder + Vactrol Low-Pass Gate (`LIN FM` / `TZFM` / `RM` / `SYNC`, `SYM` asymmetry + DC blocker, `BOTH` / `LPF` / `VCA` / `PLUCK` LPG). Includes `StereoWidener` for true stereo widening.
-- **sublab:** Mono-legato split-band phase-locked sub-bass engine (`85 Hz` HPF upper, Buchla wavefolder, `250 Hz` LR4 crossover + 90° Hilbert width keeping `< 250 Hz` 100% mono). Sub-bass remains mono; `StereoWidener` applied only above 220 Hz.
+- **sublab:** Mono-legato split-band phase-locked sub-bass engine (`85 Hz` HPF upper, Buchla wavefolder, `250 Hz` LR4 crossover + 90° Hilbert width keeping `< 250 Hz` 100% mono). Sub-bass remains mono; internal 250 Hz LR4 + 90° Hilbert widener applies stereo width only above 250 Hz.
 - **stratim:** Dual-VCO analog/subtractive monophonic synth with `polyBLEP` Saw/Square combinations + Hard Sync via `OSC CFG`, `VCO2 TUNE` (`±24 st`), `BEAT HZ` linear detune, asymmetric saturation, 2× oversampled TPT/ZDF 4-pole self-oscillating ladder filter, dedicated Filter envelope (`F.ATK`/`F.D/R`/`F.SUS`), and a `CFG` page for 6 glide curves, note priority, legato/retrigger modes, key tracking, and velocity sensitivity.
 ### Live Audio Granular
 - **granular:** Real-time granular processor. Buffers the incoming audio of the paired Digitakt USB channel in real time, allowing live audio to be granulated into movable, pitch-shifted, and randomized cloud textures. `SRC` supports `INT` (internal buffer), `TRK 1–16` (other Digitakt tracks), and `EXT` (summed external USB/Overwitch bus).
@@ -183,7 +183,7 @@ ctest --test-dir build --output-on-failure
 src/
 ├── app/       # Application lifecycle, JACK/JUCE audio drivers, MIDI routing, session JSON
 ├── core/      # RT-safe engine core, channels, voice runners, ModLfo, Arpeggiator, parameter maps
-├── fx/        # Biquad filters, 3-band EQ, 7-type Drop-In TrackInsert (SAT/CRSH/FOLD/CHORUS/PHASER/FLANGE/FILTER), overdrive, ping-pong delay, reverb, master compressor, StereoWidener
+├── fx/        # Biquad filters, 3-band EQ, 7-type Drop-In TrackInsert (SAT/CRSH/FOLD/CHORUS/PHASER/FLANGE/FILTER), ping-pong delay, reverb, master compressor, StereoWidener
 ├── modules/   # 16 internal sound engines (strata, thump, alloy, monobox, rings, plaits, tb303, vapoly, superwave, fm, pd, complex, flute, sublab, stratim, granular); md/ and mnm/ are shared DSP helper libraries
 └── ui/        # 1-bit pixel graphics engine, visualizers, popups, and Digispander editor
 third_party/   # Vendored DSP sources (Open303, OP-XY-MNMD, Mutable Instruments)

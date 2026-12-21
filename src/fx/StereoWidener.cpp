@@ -9,14 +9,8 @@ namespace {
 constexpr double kTwoPi = 6.283185307179586476924;
 constexpr double kWidthCrossoverHz = 220.0;  // stereo width applied above this freq
 
-// Niemitalo 90-degree quadrature allpass coefficient for a given frequency.
-double widthAllpassCoeff(double sr, double freq) {
-    const double w = kTwoPi * freq / sr;
-    const double t = std::tan(w * 0.5);
-    return (1.0 - t) / (1.0 + t);
-}
-
 }  // namespace
+
 
 void StereoWidener::prepare(double sampleRate) {
     sr_ = sampleRate;
@@ -98,8 +92,8 @@ void StereoWidener::process(float* inL, float* inR, float* outL, float* outR, in
         // mid = low + mHi (phase-aligned mono core)
         // side = origSide * (1.0 + 0.5 * w) + sHi * w
         const double wEff = w * 0.65;
-        double outLf = low + mHi + origSide * (1.0 + 0.5 * w) + sHi * wEff;
-        double outRf = low + mHi - origSide * (1.0 + 0.5 * w) - sHi * wEff;
+        double outLf = lowI + mHi + origSide * (1.0 + 0.5 * w) + sHi * wEff;
+        double outRf = lowI + mHi - origSide * (1.0 + 0.5 * w) - sHi * wEff;
 
         // Normalize to prevent energy buildup at width == 1.0.
         const double norm = 1.0 / std::sqrt(1.0 + wEff * wEff);

@@ -55,6 +55,7 @@ StratimModule::StratimModule() {
 
 void StratimModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
+    (void)maxBlock;
     reset();
     smCutoff_ = normToValue(specs_[5], norm_[5]);
     smFc_ = smCutoff_;
@@ -196,7 +197,6 @@ void StratimModule::process(const MidiEvent* evts, int n, const float* /*inL*/, 
             if (vel > 0.0f) {
                 addHeld(ev.a, vel);
                 bool wasSounding = sounding_;
-                int prio = (int)std::lround(cnorm_[3] * 2.0);
                 int w = winnerNote();
                 bool legatoTransition = wasSounding && (cnorm_[4] >= 2.0/3.0); // LEG modes? trigMode 2 or 3
                 // trig mode index
@@ -285,7 +285,6 @@ void StratimModule::process(const MidiEvent* evts, int n, const float* /*inL*/, 
     int oscBits = (int)std::lround(norm_[0] * 7.0);
     bool vco1Sq = (oscBits & 1) != 0;
     bool vco2Sq = (oscBits & 2) != 0;
-    bool hardSync = (oscBits & 4) != 0;
 
     double sr = sr_;
     double tau = 0.005 * sr;
@@ -387,7 +386,6 @@ void StratimModule::process(const MidiEvent* evts, int n, const float* /*inL*/, 
         int oscBits2 = oscBits;
         bool sync = (oscBits2 & 4) != 0;
 
-        double phase1Start = ph1_;
         ph1_ += inc1;
         bool wrapped = false;
         double frac = 0.0;

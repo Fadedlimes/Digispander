@@ -76,6 +76,7 @@ void MnmVoiceRunner::setPageB(float atk, float dec, float sus, float rel, float 
 }
 
 void MnmVoiceRunner::trigger(int machineIdx, int midiNote, float velocity, float velSens, float glide) {
+    (void)glide;
     ensureMachine(machineIdx);
     if (machine_ < 0) return;
     // push note
@@ -134,7 +135,7 @@ void MnmVoiceRunner::renderBlock() {
 }
 
 float MnmVoiceRunner::next441() {
-    if (blockPos_ >= opxy::block_frames) renderBlock();
+    if (blockPos_ >= static_cast<int>(opxy::block_frames)) renderBlock();
     const float s = static_cast<float>(blockBuf_[blockPos_++]) / kFullScale;
     return s * 1.0f;
 }

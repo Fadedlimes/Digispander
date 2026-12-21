@@ -192,6 +192,7 @@ TEST(complex_default_and_width) {
 
 TEST(complex_modes_distinct) {
     const char* modeNames[4] = {"LIN FM", "TZFM", "RM", "SYNC"};
+    (void)modeNames;
     double hfs[4] = {0};
     for (int mode = 0; mode < 4; ++mode) {
         ComplexModule m;
@@ -291,6 +292,7 @@ TEST(complex_sym_dc_blocked) {
 
 TEST(complex_lpg_modes) {
     const char* lpgNames[4] = {"BOTH", "LPF", "VCA", "PLUCK"};
+    (void)lpgNames;
     double rmsEarly[4] = {0};
     double rmsLate[4] = {0};
     for (int lpg = 0; lpg < 4; ++lpg) {

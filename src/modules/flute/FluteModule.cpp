@@ -277,7 +277,6 @@ void FluteModule::tickVoice(Voice& vc, const TickParams& tp, double& outL, doubl
     const double vibMult = std::pow(2.0, vibSin * vibAmtEff * 60.0 / 1200.0);  // +/-60 cents max
     double freq = midiHz(vc.note) * tp.bendMult * tp.octaveMult * vibMult;
     freq = std::clamp(freq, 4.0, 0.45 * sr_);
-    const double period = std::clamp(sr_ / freq, 8.0, 11000.0);
 
     // Phase compensation per pipe: in-loop LP lag + DC-blocker lead,
     // exact discrete one-pole phases. L = (2*pi + phi_filters)/w.

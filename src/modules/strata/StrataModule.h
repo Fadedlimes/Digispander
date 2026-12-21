@@ -47,6 +47,8 @@ public:
                  float* L, float* R, int frames) override;
 
 private:
+    void resetDspState();  // centralize DSP state initialization (ctor/prepare/reset)
+
     std::array<ParamSpec, 16> specs_;
     std::array<double, 16> norm_ = {};
     std::shared_ptr<const strata::WavetableLibrary> library_ = strata::makeBuiltinLibrary();

@@ -65,7 +65,7 @@ public:
         const float* mainL = nullptr;
         const float* mainR = nullptr;
     };
-    virtual void processCtx(const ProcessContext& ctx, const MidiEvent* evts, int n,
+    virtual void processCtx(const ProcessContext& /*ctx*/, const MidiEvent* evts, int n,
                             float* L, float* R, int frames) {
         process(evts, n, nullptr, nullptr, L, R, frames);
     }
@@ -77,8 +77,8 @@ public:
     virtual bool supportsArp() const { return true; }
     // Dynamic Page-A slots (MD machines): index of the MACHINE choice param, or -1.
     virtual int machineChoiceParamIndex() const { return -1; }
-    virtual int dynamicChoiceCount(int slot) const { return 0; }
-    virtual const char* dynamicChoiceLabel(int slot, int idx) const { return nullptr; }
+    virtual int dynamicChoiceCount(int /*slot*/) const { return 0; }
+    virtual const char* dynamicChoiceLabel(int /*slot*/, int /*idx*/) const { return nullptr; }
     // Whether Page-A slot `index` is active for the given machine choice.
     virtual bool isParamSlotActive(int index, int /*machineChoice*/) const {
         return index >= 0 && index < numParams();

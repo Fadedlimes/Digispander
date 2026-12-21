@@ -94,7 +94,7 @@ void MdVoiceRunner::renderBlock() {
 }
 
 float MdVoiceRunner::next441() {
-    if (blockPos_ >= opxy::block_frames) renderBlock();
+    if (blockPos_ >= static_cast<int>(opxy::block_frames)) renderBlock();
     const float s = static_cast<float>(blockBuf_[blockPos_++]) / kFullScale;
     return s * level_;
 }

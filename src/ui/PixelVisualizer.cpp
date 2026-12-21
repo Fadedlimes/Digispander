@@ -103,7 +103,6 @@ void PixelVisualizer::reset() {
 void PixelVisualizer::pushAudio(const StereoFrame* frames, size_t count, double sampleRate) {
     if (sampleRate > 0.0) sampleRate_ = sampleRate;
     if (frames == nullptr || count == 0) return;
-    const double sr = (sampleRate_ > 0.0) ? sampleRate_ : 48000.0;
     double sumL = 0.0, sumR = 0.0;
     float pk = 0.0f;
     for (size_t i = 0; i < count; ++i) {

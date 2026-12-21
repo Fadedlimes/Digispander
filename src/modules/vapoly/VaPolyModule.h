@@ -27,6 +27,7 @@ private:
         double i1 = 0.0, i2 = 0.0, i3 = 0.0;
         double amp = 0.0, flt = 0.0;
         double cut = 3000.0, res = 2.0;
+        double curFreq = 0.0, targetFreq = 0.0;
         int note = -1;
         bool active = false;   // gate
         Biquad lp;
@@ -39,6 +40,7 @@ private:
     std::array<double, 16> norm_;
     std::array<Voice, 8> voices_;
     double sr_ = 48000.0;
+    double lastFreq_ = 0.0;
     StereoWidener width_;
 };
 

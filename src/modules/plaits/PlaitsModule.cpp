@@ -46,9 +46,12 @@ void PlaitsModule::seedFilter() {
     lpfR_.reset();
 }
 
-void PlaitsModule::prepare(double sampleRate, int) {
+void PlaitsModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
     seedFilter();
+    int sz = std::max(maxBlock, 4096);
+    outBuf_.assign(static_cast<size_t>(sz), 0.0f);
+    auxBuf_.assign(static_cast<size_t>(sz), 0.0f);
 }
 
 void PlaitsModule::setParam(int index, double norm) {
@@ -68,6 +71,7 @@ void PlaitsModule::reset() {
 
 void PlaitsModule::process(const MidiEvent* events, int n, const float*, const float*,
                           float* L, float* R, int frames) {
+    if (frames <= 0) return;
     // allocate voices on note-on
     for (int i=0;i<n;++i) {
         if (events[i].type==MidiEvent::NoteOn && events[i].b>0) {
@@ -76,80 +80,81 @@ void PlaitsModule::process(const MidiEvent* events, int n, const float*, const f
             voiceActive_[v]=true;
             voiceAge_[v]=0;
             note_ = events[i].a;
-            // store note? We'll render with note 60? Need per-voice note. We'll use a simple array.
         }
     }
-    // render
-    std::vector<float> mixL(frames,0.0f), mixR(frames,0.0f);
-    for (int v=0; v<kVoices; ++v) {
-        if (!voiceActive_[v]) continue;
-        plaits::Patch p;
-        p.note = (float)note_ + (float)normToValue(specs_[7], norm_[7]);
-        p.harmonics = static_cast<float>(norm_[1]);
-        p.timbre = static_cast<float>(norm_[2]);
-        p.morph = static_cast<float>(norm_[3]);
-        p.frequency_modulation_amount = static_cast<float>(norm_[14]);
-        p.timbre_modulation_amount = 0.0f;
-        p.morph_modulation_amount = 0.0f;
-        p.engine = (float)choiceIndex(24, norm_[0]);
-        p.decay = static_cast<float>(norm_[4]);
-        p.lpg_colour = static_cast<float>(norm_[5]);
-        plaits::Modulations m;
-        m.engine = 0.0f;
-        m.note = 0.0f;
-        m.frequency = 0.0f;
-        m.harmonics = 0.0f;
-        m.timbre = 0.0f;
-        m.morph = 0.0f;
-        m.trigger = (voiceAge_[v]==0) ? 1.0f : 0.0f;
-        m.level = 1.0f;
-        m.frequency_patched = false;
-        m.timbre_patched = false;
-        m.morph_patched = false;
-        m.trigger_patched = true;
-        m.level_patched = false;
-        // render in 24 chunks
-        int pos=0;
-        while (pos < frames) {
-            int chunk = std::min(24, frames-pos);
-            plaits::Voice::Frame frm[24];
-            voices_[v].Render(p, m, frm, chunk);
-            m.trigger = 0.0f;
-            for (int i=0;i<chunk;++i) {
-                float s = frm[i].out / 32768.0f;
-                // aux mix
-                float aux = frm[i].aux / 32768.0f;
-                float mix = (1.0f-(float)norm_[6])*s + (float)norm_[6]*aux;
-                mixL[pos+i] += mix;
-                mixR[pos+i] += mix;
+    // render in chunks into pre-allocated buffers (zero heap alloc in process)
+    int bufCap = static_cast<int>(std::min(outBuf_.size(), auxBuf_.size()));
+    if (bufCap <= 0) return;
+    int offset = 0;
+    while (offset < frames) {
+        int chunk = std::min(frames - offset, bufCap);
+        std::fill(outBuf_.begin(), outBuf_.begin() + chunk, 0.0f);
+        std::fill(auxBuf_.begin(), auxBuf_.begin() + chunk, 0.0f);
+        for (int v=0; v<kVoices; ++v) {
+            if (!voiceActive_[v]) continue;
+            plaits::Patch p;
+            p.note = (float)note_ + (float)normToValue(specs_[7], norm_[7]);
+            p.harmonics = static_cast<float>(norm_[1]);
+            p.timbre = static_cast<float>(norm_[2]);
+            p.morph = static_cast<float>(norm_[3]);
+            p.frequency_modulation_amount = static_cast<float>(norm_[14]);
+            p.timbre_modulation_amount = 0.0f;
+            p.morph_modulation_amount = 0.0f;
+            p.engine = (float)choiceIndex(24, norm_[0]);
+            p.decay = static_cast<float>(norm_[4]);
+            p.lpg_colour = static_cast<float>(norm_[5]);
+            plaits::Modulations m;
+            m.engine = 0.0f;
+            m.note = 0.0f;
+            m.frequency = 0.0f;
+            m.harmonics = 0.0f;
+            m.timbre = 0.0f;
+            m.morph = 0.0f;
+            m.trigger = (offset == 0 && voiceAge_[v] == 0) ? 1.0f : 0.0f;
+            m.level = 1.0f;
+            m.frequency_patched = false;
+            m.timbre_patched = false;
+            m.morph_patched = false;
+            m.trigger_patched = true;
+            m.level_patched = false;
+            // render in 24-sample sub-chunks
+            int pos = 0;
+            while (pos < chunk) {
+                int subChunk = std::min(24, chunk - pos);
+                plaits::Voice::Frame frm[24];
+                voices_[v].Render(p, m, frm, subChunk);
+                m.trigger = 0.0f;
+                for (int i=0;i<subChunk;++i) {
+                    float s = frm[i].out / 32768.0f;
+                    float aux = frm[i].aux / 32768.0f;
+                    float mix = (1.0f-(float)norm_[6])*s + (float)norm_[6]*aux;
+                    outBuf_[pos+i] += mix;
+                    auxBuf_[pos+i] += mix;
+                }
+                pos += subChunk;
             }
-            pos += chunk;
         }
-        voiceAge_[v]++;
-    }
-    // note off handling: deactivate all? Simple: on note off, keep voices (LPG release)
-    for (int i=0;i<n;++i) {
-        if (events[i].type==MidiEvent::NoteOff) {
-            // do nothing; LPG decays
+        // Page B CUTOFF/RESO: stereo Biquad LPF
+        float vol = static_cast<float>(normToValue(specs_[15], norm_[15]));
+        float volGain = (vol <= -59.9f) ? 0.0f : static_cast<float>(std::pow(10.0, vol/20.0));
+        const double cutoffHz = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
+        const double reso = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
+        const double kSmooth = 1.0 - std::exp(-(1.0 / sr_) / 0.018);
+        for (int i=0;i<chunk;++i) {
+            cutSmooth_ += (cutoffHz - cutSmooth_) * kSmooth;
+            resSmooth_ += (reso - resSmooth_) * kSmooth;
+            lpfL_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+            lpfR_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
+            float s = lpfL_.process(outBuf_[static_cast<size_t>(i)] * volGain);
+            float a = lpfR_.process(auxBuf_[static_cast<size_t>(i)] * volGain);
+            L[offset + i] = s;
+            R[offset + i] = a;
         }
+        offset += chunk;
     }
-    // page B
-    float atk = static_cast<float>(normToValue(specs_[8], norm_[8]));
-    (void)atk;
-    float vol = static_cast<float>(normToValue(specs_[15], norm_[15]));
-    float volGain = (vol <= -59.9f) ? 0.0f : static_cast<float>(std::pow(10.0, vol/20.0));
-    // Page B CUTOFF/RESO: stereo Biquad LPF, updated per sample with ~18 ms
-    // one-pole smoothing (zipper-free under LFO sweeps; never hard-bypassed).
-    const double cutoffHz = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    const double reso = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
-    const double kSmooth = 1.0 - std::exp(-(1.0 / sr_) / 0.018);
-    for (int i=0;i<frames;++i) {
-        cutSmooth_ += (cutoffHz - cutSmooth_) * kSmooth;
-        resSmooth_ += (reso - resSmooth_) * kSmooth;
-        lpfL_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
-        lpfR_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
-        L[i] = lpfL_.process(mixL[i]*volGain);
-        R[i] = lpfR_.process(mixR[i]*volGain);
+    // increment voice age once per block for active voices
+    for (int v=0; v<kVoices; ++v) {
+        if (voiceActive_[v]) voiceAge_[v]++;
     }
 }
 

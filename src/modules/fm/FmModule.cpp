@@ -94,7 +94,7 @@ void FmModule::process(const MidiEvent* evts, int n,
     const double cutoff = 20.0 * std::pow(900.0, norm_[12]);
     const double reso = normToValue(specs_[13], norm_[13]);
     const double resoComp = 1.0 / (1.0 + 0.18 * std::max(0.0, reso - 1.0));
-    const double envAmt = norm_[14] * 0.01;
+    const double envAmt = norm_[14];
     const double vol = std::pow(10.0, normToValue(specs_[15], norm_[15]) / 20.0) * resoComp;
 
     for (int e = 0; e < n; ++e) {
@@ -128,7 +128,7 @@ void FmModule::process(const MidiEvent* evts, int n,
             v.amp = adsr(v.amp, atk, dec, sus, rel, gate, dt);
             v.modEnv = adsr(v.modEnv, atk, modDecay, 0.0, rel, gate, dt);
             if (!gate && v.amp < 1e-4) { v.amp = 0.0; v.modEnv = 0.0; continue; }
-            const double targetF = std::clamp(cutoff, 20.0, 0.42 * sr_);
+            const double targetF = std::clamp(cutoff * std::pow(2.0, v.amp * envAmt * 4.0), 20.0, 0.42 * sr_);
             v.cut += (targetF - v.cut) * (1.0 - std::exp(-dt / 0.020));
             v.lp.setLowpass(sr_, v.cut, v.res);
 

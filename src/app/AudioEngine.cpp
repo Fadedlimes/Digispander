@@ -317,8 +317,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
     // Merge deferred NoteOffs with this block's events, then defer any NoteOff
     // whose NoteOn is in the SAME block (min gate hold so short notes always fire).
     workEvents_.clear();
-    for (const auto& e : pendingNoteOffs_) workEvents_.push_back(e);
-    for (int i = 0; i < nMidi; ++i) workEvents_.push_back(midi[i]);
+    for (const auto& e : pendingNoteOffs_) { if (workEvents_.size() < workEvents_.capacity()) workEvents_.push_back(e); }
+    for (int i = 0; i < nMidi; ++i) { if (workEvents_.size() < workEvents_.capacity()) workEvents_.push_back(midi[i]); }
     pendingNoteOffs_.clear();
     size_t w = 0;
     for (size_t i = 0; i < workEvents_.size(); ++i) {
@@ -328,7 +328,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             for (const auto& o : workEvents_) {
                 if (o.type == MidiEvent::NoteOn && o.channel == e.channel && o.a == e.a && o.b > 0) { hasOn = true; break; }
             }
-            if (hasOn) { pendingNoteOffs_.push_back(e); continue; }
+            if (hasOn) { if (pendingNoteOffs_.size() < pendingNoteOffs_.capacity()) pendingNoteOffs_.push_back(e); continue; }
         }
         workEvents_[w++] = e;
     }
@@ -448,7 +448,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         for (int e = 0; e < nEv; ++e) {
             const bool match = (rx == 0) || (workEvents_[e].channel + 1 == rx);
             if (workEvents_[e].channel == c && match) {
-                chanEvents_.push_back(workEvents_[e]);
+                if (chanEvents_.size() < chanEvents_.capacity()) chanEvents_.push_back(workEvents_[e]);
                 if (workEvents_[e].type == MidiEvent::CC &&
                     (workEvents_[e].a == 120 || workEvents_[e].a == 121 || workEvents_[e].a == 123)) allNotesOff = true;
                 if (workEvents_[e].type == MidiEvent::NoteOn && workEvents_[e].b > 0) {
@@ -870,7 +870,6 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
 void AudioEngine::auditionNote(int channel, int note, int velocity, bool on) {
     // Render one block with the note event so the module chain processes it
     // immediately (used for preset/audition preview from the editor).
-    static thread_local float silent[512] = {};
     static thread_local float outL[512] = {};
     static thread_local float outR[512] = {};
     MidiEvent ev{};

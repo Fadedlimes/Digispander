@@ -267,9 +267,6 @@ void ComplexModule::process(const MidiEvent* events, int n,
     }
 
     const double dt = 1.0 / sr_;
-    // Per-sample smoothing coefficients for filter cutoff/reso (zipper-free).
-    const double kCut = 1.0 - std::exp(-dt / 0.005);   // 5 ms smoothing
-    const double kRes = 1.0 - std::exp(-dt / 0.005);
 
     // ADSR rate coefficients (per-sample).
     const double atkSec = std::max(0.0005, p_.atkMs / 1000.0);
@@ -347,7 +344,6 @@ void ComplexModule::process(const MidiEvent* events, int n,
 
             // ---- Carrier frequency with FM ----
             double instFreq = v.noteHz;
-            bool syncReset = false;
             switch (p_.mode) {
                 case 0:  // LIN FM: linear frequency modulation
                     instFreq = v.noteHz * (1.0 + p_.fmAmt * modOut);

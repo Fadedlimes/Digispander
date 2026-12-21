@@ -1082,6 +1082,7 @@ TEST(granular_position_spray_density_responsive) {
     auto dense = run(0.3, 0.0, 0.9, nullptr);
     CHECK(std::get<0>(dense) >= std::get<0>(sparse));  // DENSITY changes output
     auto tight = run(0.3, 0.0, 0.5, nullptr);
+    CHECK(std::get<0>(tight) < 0.25);
     auto wide = run(0.3, 1.0, 0.5, nullptr);
     CHECK(std::get<0>(wide) < 0.25);  // SPRAY stays smooth
 }
@@ -1256,20 +1257,6 @@ TEST(scs_t1_bypass_ducks_other_track) {
     const double bypassPk = run(33);  // SCS = T1* (T1 dry bypass, uncompressed)
     CHECK(mainPk > 0.0);
     CHECK(bypassPk > mainPk);  // bypassed T1 passes through louder than compressed
-}
-namespace {
-double renderChecksum(Module& m, int frames, float p0, float p1) {
-    m.prepare(48000.0, frames);
-    m.setParam(0, p0);
-    m.setParam(1, p1);
-    std::vector<float> in(static_cast<size_t>(frames), 0.0f);
-    std::vector<float> L(static_cast<size_t>(frames), 0.0f), R(static_cast<size_t>(frames), 0.0f);
-    MidiEvent ev{};
-    ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 110;
-    m.process(&ev, 1, in.data(), in.data(), L.data(), R.data(), frames);
-    double s = 0.0;
-    for (int i = 0; i < frames; ++i) s += std::fabs(L[static_cast<size_t>(i)]) + std::fabs(R[static_cast<size_t>(i)]);
-    return s;
 }
 
 TEST(thump_alloy_paramspec_invariants) {
@@ -1469,5 +1456,63 @@ TEST(granular_ext_and_freeze_modes) {
     }
 }
 
-}  // namespace
+// ---- FmModule ENVMOD: slot 14 modulates filter cutoff at low CUTOFF ----
+TEST(fm_envmod_cutoff_modulation) {
+    registerBuiltinModules();
+    auto fm0 = createModule("fm");
+    auto fm1 = createModule("fm");
+    fm0->prepare(48000.0, 256);
+    fm1->prepare(48000.0, 256);
+    // Low CUTOFF (norm_[12] = 0.3 => ~20 * 900^0.3 ≈ 252 Hz)
+    fm0->setParam(12, 0.3);
+    fm1->setParam(12, 0.3);
+    // ENVMOD = 0.0 vs 1.0
+    fm0->setParam(14, 0.0);
+    fm1->setParam(14, 1.0);
+    // Same note sequence
+    MidiEvent on{}; on.type = MidiEvent::NoteOn; on.channel = 0; on.a = 60; on.b = 100; on.sampleOffset = 0;
+    std::vector<float> in(256, 0.0f);
+    std::vector<float> L0(256), R0(256), L1(256), R1(256);
+    fm0->process(&on, 1, in.data(), in.data(), L0.data(), R0.data(), 256);
+    fm1->process(&on, 1, in.data(), in.data(), L1.data(), R1.data(), 256);
+    double rms0 = 0.0, rms1 = 0.0;
+    for (int i = 0; i < 256; ++i) {
+        rms0 += static_cast<double>(L0[static_cast<size_t>(i)]) * L0[static_cast<size_t>(i)];
+        rms1 += static_cast<double>(L1[static_cast<size_t>(i)]) * L1[static_cast<size_t>(i)];
+    }
+    rms0 = std::sqrt(rms0 / 256.0);
+    rms1 = std::sqrt(rms1 / 256.0);
+    CHECK(rms0 > 0.001);
+    CHECK(rms1 > 0.001);
+    CHECK(std::fabs(rms0 - rms1) > 1e-4);  // ENVMOD should change output
+}
+
+// ---- VaPolyModule GLIDE: slot 12 creates pitch slew between sequential notes ----
+TEST(vapoly_glide_pitch_slew) {
+    registerBuiltinModules();
+    auto vp0 = createModule("vapoly");
+    auto vp1 = createModule("vapoly");
+    vp0->prepare(48000.0, 256);
+    vp1->prepare(48000.0, 256);
+    // GLIDE = 0.0 vs 1.0 (200 ms max)
+    vp0->setParam(12, 0.0);
+    vp1->setParam(12, 1.0);
+    // Note 48 then note 72
+    MidiEvent on48{}; on48.type = MidiEvent::NoteOn; on48.channel = 0; on48.a = 48; on48.b = 100; on48.sampleOffset = 0;
+    MidiEvent on72{}; on72.type = MidiEvent::NoteOn; on72.channel = 0; on72.a = 72; on72.b = 100; on72.sampleOffset = 0;
+    std::vector<float> in(256, 0.0f);
+    std::vector<float> L0(256), R0(256), L1(256), R1(256);
+    // Block 1: note 48 on both
+    vp0->process(&on48, 1, in.data(), in.data(), L0.data(), R0.data(), 256);
+    vp1->process(&on48, 1, in.data(), in.data(), L1.data(), R1.data(), 256);
+    // Block 2: note 72 on both - GLIDE=1.0 should slew, GLIDE=0.0 should jump
+    vp0->process(&on72, 1, in.data(), in.data(), L0.data(), R0.data(), 256);
+    vp1->process(&on72, 1, in.data(), in.data(), L1.data(), R1.data(), 256);
+    // Outputs should differ due to glide slew
+    double diff = 0.0;
+    for (int i = 0; i < 256; ++i)
+        diff += std::fabs(static_cast<double>(L0[static_cast<size_t>(i)]) - L1[static_cast<size_t>(i)]);
+    diff /= 256.0;
+    CHECK(diff > 1e-4);  // glide should produce different waveform
+}
 

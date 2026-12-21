@@ -27,8 +27,9 @@ void Channel::setConfigParam(int index, double norm) {
 }
 
 void Channel::prepare(double sampleRate, int maxBlock) {
-    tmpL_.assign(static_cast<size_t>(maxBlock), 0.0f);
-    tmpR_.assign(static_cast<size_t>(maxBlock), 0.0f);
+    int sz = std::max(maxBlock, 256);
+    tmpL_.assign(static_cast<size_t>(sz), 0.0f);
+    tmpR_.assign(static_cast<size_t>(sz), 0.0f);
     arpEvents_.reserve(256);
     arp_.prepare(sampleRate);
     lfos_[0].prepare(sampleRate);
@@ -43,26 +44,37 @@ void Channel::prepare(double sampleRate, int maxBlock) {
 void Channel::process(const MidiEvent* evts, int n,
                       const float* inL, const float* inR,
                       float* L, float* R, int frames) {
+    if (frames <= 0) return;
     std::fill(L, L + frames, 0.0f);
     std::fill(R, R + frames, 0.0f);
     auto mod = modulePtr();
     if (!mod) {
         return;
     }
-    if (mod->supportsArp()) {
-        const int m = arp_.process(evts, n, arpEvents_.data(), static_cast<int>(arpEvents_.capacity()), frames);
-        mod->process(arpEvents_.data(), m, inL, inR, tmpL_.data(), tmpR_.data(), frames);
-    } else {
-        mod->process(evts, n, inL, inR, tmpL_.data(), tmpR_.data(), frames);
-    }
-
-    const double g = gain_;
-    const double p = std::clamp(pan_, -1.0, 1.0);
-    const double gl = g * std::sqrt(0.5 * (1.0 - p));
-    const double gr = g * std::sqrt(0.5 * (1.0 + p));
-    for (int i = 0; i < frames; ++i) {
-        L[i] = static_cast<float>(tmpL_[static_cast<size_t>(i)] * gl);
-        R[i] = static_cast<float>(tmpR_[static_cast<size_t>(i)] * gr);
+    int bufCap = static_cast<int>(std::min(tmpL_.size(), tmpR_.size()));
+    if (bufCap <= 0) return;
+    int offset = 0;
+    while (offset < frames) {
+        int chunk = std::min(frames - offset, bufCap);
+        const MidiEvent* chunkEvts = (offset == 0) ? evts : nullptr;
+        int chunkN = (offset == 0) ? n : 0;
+        const float* chunkInL = (offset == 0) ? inL : nullptr;
+        const float* chunkInR = (offset == 0) ? inR : nullptr;
+        if (mod->supportsArp()) {
+            const int m = arp_.process(chunkEvts, chunkN, arpEvents_.data(), static_cast<int>(arpEvents_.capacity()), chunk);
+            mod->process(arpEvents_.data(), m, chunkInL, chunkInR, tmpL_.data(), tmpR_.data(), chunk);
+        } else {
+            mod->process(chunkEvts, chunkN, chunkInL, chunkInR, tmpL_.data(), tmpR_.data(), chunk);
+        }
+        const double g = gain_;
+        const double p = std::clamp(pan_, -1.0, 1.0);
+        const double gl = g * std::sqrt(0.5 * (1.0 - p));
+        const double gr = g * std::sqrt(0.5 * (1.0 + p));
+        for (int i = 0; i < chunk; ++i) {
+            L[offset + i] = static_cast<float>(tmpL_[static_cast<size_t>(i)] * gl);
+            R[offset + i] = static_cast<float>(tmpR_[static_cast<size_t>(i)] * gr);
+        }
+        offset += chunk;
     }
 }
 

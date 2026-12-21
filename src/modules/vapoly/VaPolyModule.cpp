@@ -63,8 +63,9 @@ void VaPolyModule::prepare(double sampleRate, int maxBlock) {
 }
 
 void VaPolyModule::reset() {
-    for (auto& v : voices_) { v.active = false; v.amp = 0.0; v.flt = 0.0; v.lp.reset(); }
+    for (auto& v : voices_) { v.active = false; v.amp = 0.0; v.flt = 0.0; v.curFreq = 0.0; v.targetFreq = 0.0; v.lp.reset(); }
     width_.reset();
+    lastFreq_ = 0.0;
 }
 
 void VaPolyModule::setParam(int index, double norm) {
@@ -124,7 +125,6 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
     const double fAmt = norm_[5];  // ENVMOD 0..1 (scales the filter envelope; 0 = none)
     const double drive = 1.0 + norm_[6] * 4.0;
     const double width = norm_[7];
-    (void)width;
     const double ampA = normToValue(specs_[8], norm_[8]);
     const double ampD = normToValue(specs_[9], norm_[9]);
     const double ampS = norm_[10] * 0.01;
@@ -146,9 +146,16 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             const double f = 440.0 * std::pow(2.0, (ev.a - 69) / 12.0);
             // Do NOT hard-reset phase on same-note retrigger; start attack from current amp.
             if (!sameNote) { v.p1 = 0.0; v.p2 = 0.0; v.p3 = 0.0; v.amp = 0.0; v.flt = 0.0; }
-            v.i1 = f / sr_;
-            v.i2 = f * std::pow(2.0, (spread + detuneCents) / 1200.0) / sr_;
-            v.i3 = f * 0.5 / sr_;  // SUB: one octave down
+            v.targetFreq = f;
+            if (glide > 0.1 && lastFreq_ > 0.0) {
+                v.curFreq = (sameNote && v.curFreq > 0.0) ? v.curFreq : lastFreq_;
+            } else {
+                v.curFreq = f;
+            }
+            lastFreq_ = f;
+            v.i1 = v.curFreq / sr_;
+            v.i2 = v.curFreq * std::pow(2.0, (spread + detuneCents) / 1200.0) / sr_;
+            v.i3 = v.curFreq * 0.5 / sr_;  // SUB: one octave down
             v.cut = std::clamp(cutoff, 20.0, 0.42 * sr_);
             v.res = std::clamp(reso, 0.5, 8.5);
             v.lp.setLowpass(sr_, v.cut, v.res);
@@ -175,6 +182,14 @@ void VaPolyModule::process(const MidiEvent* evts, int n,
             v.cut += (targetF - v.cut) * k;
             v.res += (std::clamp(reso, 0.5, 8.5) - v.res) * k;
             v.lp.setLowpass(sr_, v.cut, v.res);
+            // GLIDE: smooth curFreq toward targetFreq when glide > 0.1 ms.
+            if (glide > 0.1 && std::fabs(v.curFreq - v.targetFreq) > 1e-4) {
+                const double glideCoeff = 1.0 - std::exp(-dt / (0.001 * glide));
+                v.curFreq += (v.targetFreq - v.curFreq) * glideCoeff;
+                v.i1 = v.curFreq / sr_;
+                v.i2 = v.curFreq * std::pow(2.0, (spread + detuneCents) / 1200.0) / sr_;
+                v.i3 = v.curFreq * 0.5 / sr_;
+            }
             v.p1 += v.i1; if (v.p1 >= 1.0) v.p1 -= 1.0;
             v.p2 += v.i2; if (v.p2 >= 1.0) v.p2 -= 1.0;
             v.p3 += v.i3; if (v.p3 >= 1.0) v.p3 -= 1.0;

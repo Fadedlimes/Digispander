@@ -28,8 +28,10 @@ public:
             e.x += std::cos(e.phase) * (4.0f + f.midE * 10.0f) * dt;
             e.y += std::sin(e.phase) * (4.0f + f.midE * 10.0f) * dt;
             e.phase += dt * (0.5f + f.midE * 2.0f);
-            if (e.x < 0) e.x = 0; if (e.x > 472) e.x = 472;
-            if (e.y < 0) e.y = 0; if (e.y > 74) e.y = 74;
+            if (e.x < 0) e.x = 0;
+            if (e.x > 472) e.x = 472;
+            if (e.y < 0) e.y = 0;
+            if (e.y > 74) e.y = 74;
             if (f.transient > 0.1f) e.phase += 1.0f;
         }
     }

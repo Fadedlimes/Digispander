@@ -747,8 +747,8 @@ int main() {
                     std::vector<float> L(64,0), R(64,0), inL(64,0), inR(64,0);
                     for (int bs : {13,24,64}) {
                         mod->process(&on, 1, inL.data(), inR.data(), L.data(), R.data(), bs);
-                        bool any=false, finite=true;
-                        for (int i=0;i<bs;++i){ if (std::fabs(L[i])>1e-8f) any=true; if (!std::isfinite(L[i])) finite=false; }
+                        bool finite=true;
+                        for (int i=0;i<bs;++i){ if (std::fabs(L[i])>1e-8f) {} if (!std::isfinite(L[i])) finite=false; }
                         CHECK(finite);
                     }
                 }
@@ -811,8 +811,8 @@ int main() {
                 std::vector<float> L(64,0),R(64,0),in(64,0);
                 for (int bs : {13,24,64}) {
                     mod->process(&on,1,in.data(),in.data(),L.data(),R.data(),bs);
-                    bool finite=true; bool any=false;
-                    for (int i=0;i<bs;++i){ if (!std::isfinite(L[i])) finite=false; if (std::fabs(L[i])>1e-9f) any=true; }
+                    bool finite=true;
+                    for (int i=0;i<bs;++i){ if (!std::isfinite(L[i])) finite=false; if (std::fabs(L[i])>1e-9f) {} }
                     CHECK(finite);
                 }
                 // note off + release

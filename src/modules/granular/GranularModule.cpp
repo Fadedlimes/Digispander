@@ -39,6 +39,7 @@ GranularModule::GranularModule() {
 
 void GranularModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
+    (void)maxBlock;
     const int N = static_cast<int>(2.0 * sr_);
     internal_.assign(static_cast<size_t>(N), 0.0f);
     const double f = 110.0;

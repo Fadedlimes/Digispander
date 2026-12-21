@@ -47,7 +47,7 @@ RingsModule::RingsModule() {
     patch_.structure=0.5f; patch_.brightness=0.5f; patch_.damping=0.7f; patch_.position=0.5f;
 }
 
-void RingsModule::prepare(double sampleRate, int) {
+void RingsModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
     direct_ = (sampleRate == 48000.0);
     cutSmooth_ = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
@@ -55,6 +55,9 @@ void RingsModule::prepare(double sampleRate, int) {
     lpf_.setLowpass(sr_, static_cast<float>(cutSmooth_), static_cast<float>(resSmooth_));
     lpf_.reset();
     widthStereo_.prepare(sr_);
+    int sz = std::max(maxBlock, 4096);
+    inBuf_.assign(static_cast<size_t>(sz), 0.0f);
+    outBuf_.assign(static_cast<size_t>(sz), 0.0f);
 }
 
 void RingsModule::setParam(int index, double norm) {
@@ -138,32 +141,43 @@ void RingsModule::processCtx(const ProcessContext& ctx, const MidiEvent* evts, i
     int src = static_cast<int>(std::lround(normToValue(specs_[6], norm_[6])));
     perf_.internal_exciter = (src == 0);
     perf_.internal_strum = false;
-    // input buffer
-    std::vector<float> inL(frames,0.0f), inR(frames,0.0f);
-    if (src >= 1 && src <= 16 && ctx.tracks) {
-        const int t = src - 1;
-        if (ctx.stereo) {
-            for (int i=0;i<frames;++i){ inL[i]=ctx.tracks[2*t][i]; inR[i]=ctx.tracks[2*t+1][i]; }
+    // process in chunks into pre-allocated buffers (zero heap alloc)
+    int bufCap = static_cast<int>(std::min(inBuf_.size(), outBuf_.size()));
+    if (bufCap <= 0) return;
+    int offset = 0;
+    while (offset < frames) {
+        int chunk = std::min(frames - offset, bufCap);
+        // fill inBuf_ with mono sum from source tracks or ext, or zero
+        if (src >= 1 && src <= 16 && ctx.tracks) {
+            const int t = src - 1;
+            if (ctx.stereo) {
+                for (int i=0;i<chunk;++i) inBuf_[i] = 0.5f*(ctx.tracks[2*t][offset+i] + ctx.tracks[2*t+1][offset+i]);
+            } else {
+                for (int i=0;i<chunk;++i) inBuf_[i] = ctx.tracks[t][offset+i];
+            }
+        } else if (src == 17) {
+            if (ctx.extL && ctx.extR) {
+                for (int i=0;i<chunk;++i) inBuf_[i] = 0.5f*(ctx.extL[offset+i] + ctx.extR[offset+i]);
+            } else if (ctx.extL) {
+                for (int i=0;i<chunk;++i) inBuf_[i] = ctx.extL[offset+i];
+            } else if (ctx.extR) {
+                for (int i=0;i<chunk;++i) inBuf_[i] = ctx.extR[offset+i];
+            } else {
+                std::fill(inBuf_.begin(), inBuf_.begin() + chunk, 0.0f);
+            }
         } else {
-            for (int i=0;i<frames;++i){ inL[i]=ctx.tracks[t][i]; inR[i]=ctx.tracks[t][i]; }
+            std::fill(inBuf_.begin(), inBuf_.begin() + chunk, 0.0f);
         }
-    } else if (src == 17) {
-        if (ctx.extL) for (int i=0;i<frames;++i) inL[i]=ctx.extL[i];
-        if (ctx.extR) for (int i=0;i<frames;++i) inR[i]=ctx.extR[i];
+        processFrames(L + offset, R + offset, chunk, nullptr, nullptr);
+        offset += chunk;
     }
-    // mono sum into inBuf_
-    inBuf_.assign(frames, 0.0f);
-    for (int i=0;i<frames;++i) inBuf_[i] = 0.5f*(inL[i]+inR[i]);
-    processFrames(L, R, frames, inL.data(), inR.data());
 }
 
-void RingsModule::processFrames(float* L, float* R, int frames, const float* inL, const float* inR) {
-    (void)inL; (void)inR;
+void RingsModule::processFrames(float* L, float* R, int frames, const float*, const float*) {
     int pos = 0;
     float atkStep = 1.0f / (std::max(0.001f,atk_)*(float)sr_);
     float decStep = 1.0f / (std::max(0.001f,dec_)*(float)sr_);
     float relStep = 1.0f / (std::max(0.001f,rel_)*(float)sr_);
-    std::vector<float> out(frames,0.0f), aux(frames,0.0f);
     // Page B filter targets (per-sample smoothed below; always in circuit).
     const double cutoffHz = std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     const double resoHz = std::clamp(normToValue(specs_[13], norm_[13]), 0.5, 8.5);
@@ -172,13 +186,13 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
     while (pos < frames) {
         int chunk = std::min(kMaxBlock, frames - pos);
         if (strumPending_) { perf_.strum = true; strumPending_ = false; }
-        // excitation input chunk
-        std::vector<float> inChunk(chunk,0.0f);
+        // excitation input chunk (from inBuf_, pre-filled by processCtx)
+        float inChunk[kMaxBlock] = {};
         if (!perf_.internal_exciter) {
             for (int i=0;i<chunk;++i) inChunk[i] = inBuf_[pos+i];
         }
         float outChunk[24], auxChunk[24];
-        part_.Process(perf_, patch_, inChunk.data(), outChunk, auxChunk, chunk);
+        part_.Process(perf_, patch_, inChunk, outChunk, auxChunk, chunk);
         perf_.strum = false;
         // blend + env
         for (int i=0;i<chunk;++i) {
@@ -193,14 +207,12 @@ void RingsModule::processFrames(float* L, float* R, int frames, const float* inL
             s = lpf_.process(s);
             s *= volGain_;
             if (!std::isfinite(s)) { s = 0.0f; lpf_.reset(); }
-            out[pos+i] = s; aux[pos+i]=s;
+            outBuf_[pos+i] = s;
         }
         pos += chunk;
     }
     // Apply stereo width via StereoWidener (Niemitalo quadrature).
-    float* wL = L;
-    float* wR = R;
-    widthStereo_.process(out.data(), out.data(), wL, wR, frames, static_cast<float>(width_));
+    widthStereo_.process(outBuf_.data(), outBuf_.data(), L, R, frames, static_cast<float>(width_));
 }
 
 }  // namespace expander

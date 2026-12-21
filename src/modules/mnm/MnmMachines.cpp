@@ -58,7 +58,6 @@ const MnmMachineInfo& mnmMachineInfo(int index) {
 void mnmReset(int index, MnmState& state, ::md::Common& common, unsigned owner) {
     // zero state
     for (int i=0;i<512;++i) state.bytes[i]=0;
-    ::md::sid_6581::State* sp = nullptr;
     switch (index) {
         case 0: ::md::sid_6581::reset(*reinterpret_cast<::md::sid_6581::State*>(state.bytes), common, owner); break;
         case 1: ::md::swave_saw::reset(*reinterpret_cast<::md::swave_saw::State*>(state.bytes), common, owner); break;

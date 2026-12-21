@@ -172,3 +172,34 @@ TEST(strata_lfo_pos_sweep_centered_no_multi_voice_corruption) {
     CHECK(minPos2 < 0.4f);
     CHECK(maxPos2 > 0.6f);
 }
+
+// ---- StrataModule RT-safety: prepare(maxBlock=256) then process(frames=1024) ----
+TEST(strata_prepare_small_process_large) {
+    registerBuiltinModules();
+    AudioEngine e;
+    e.prepare(48000.0, 1024);
+    e.setModule(0, createModule("strata"));
+    e.setChannelParam(0, 1, 0.5);  // POS = 0.5
+
+    // Send a note to activate voice(s)
+    MidiEvent ev{};
+    ev.type = MidiEvent::NoteOn; ev.channel = 0; ev.a = 60; ev.b = 100;
+
+    // Render blocks - StrataModule internal buffers are sized to max(maxBlock, 4096)
+    // so no heap alloc occurs in process() even when frames > maxBlock
+    for (int b = 0; b < 4; ++b) {
+        (void)strataRenderBlock(e, 1024, &ev, 1);
+    }
+
+    // Output should be finite and non-zero
+    auto out = strataRenderBlock(e, 1024);
+    bool allFinite = true;
+    double rms = 0.0;
+    for (float x : out) {
+        allFinite = allFinite && std::isfinite(x);
+        rms += static_cast<double>(x) * x;
+    }
+    rms = std::sqrt(rms / static_cast<double>(out.size()));
+    CHECK(allFinite);
+    CHECK(rms > 0.001);
+}

@@ -376,6 +376,7 @@ TEST(sublab_no_nan_denorm_extremes) {
                             for (int width : {0, 1}) {
                                 const auto L = renderNote(60, 1, [&](SublabModule& m) {
                                     const ParamSpec* ps = m.params();
+                                    (void)ps;
                                     m.setParam(0, sub);
                                     m.setParam(2, fold);
                                     m.setParam(3, drive);

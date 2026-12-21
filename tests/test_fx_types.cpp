@@ -8,6 +8,7 @@
 #include "ModuleRegistry.h"
 #include "RegisterModules.h"
 #include "Reverb.h"
+#include "StereoWidener.h"
 #include "TrackInsert.h"
 
 using namespace expander;
@@ -457,5 +458,70 @@ TEST(audioengine_send_dry_preservation) {
 
     // Dry level must be identical (send returns zero when mix=0)
     CHECK_NEAR(rmsSend, rmsNoSend, 1e-4);
+}
+
+// ---- StereoWidener: width=0 is bit-identical; width=1 stereo above 220 Hz, mono below ----
+TEST(stereowidener_width_scaling) {
+    StereoWidener sw;
+    sw.prepare(48000.0);
+
+    // width=0.0: bit-identical pass-through
+    {
+        std::vector<float> L(4800), R(4800);
+        for (int i = 0; i < 4800; ++i) {
+            L[static_cast<size_t>(i)] = 0.5f * std::sin(i * 0.1f);
+            R[static_cast<size_t>(i)] = 0.3f * std::sin(i * 0.13f);
+        }
+        const auto L0 = L, R0 = R;
+        sw.process(L.data(), R.data(), L.data(), R.data(), 4800, 0.0);
+        for (int i = 0; i < 4800; ++i) {
+            CHECK_NEAR(L[static_cast<size_t>(i)], L0[static_cast<size_t>(i)], 1e-7);
+            CHECK_NEAR(R[static_cast<size_t>(i)], R0[static_cast<size_t>(i)], 1e-7);
+        }
+    }
+
+    // width=1.0 on 1000 Hz mono sine: finite stereo output with L != R
+    {
+        sw.reset();
+        std::vector<float> L(9600), R(9600);
+        for (int i = 0; i < 9600; ++i) {
+            const float v = 0.5f * std::sin(i * 0.2f);  // ~1000 Hz @ 48 kHz
+            L[static_cast<size_t>(i)] = v;
+            R[static_cast<size_t>(i)] = v;
+        }
+        sw.process(L.data(), R.data(), L.data(), R.data(), 9600, 1.0);
+        bool allFinite = true;
+        for (float x : L) allFinite = allFinite && std::isfinite(x);
+        for (float x : R) allFinite = allFinite && std::isfinite(x);
+        CHECK(allFinite);
+        bool differs = false;
+        for (int i = 0; i < 9600; ++i) {
+            if (std::fabs(L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)]) > 1e-4) { differs = true; break; }
+        }
+        CHECK(differs);  // stereo width should create L/R difference
+    }
+
+    // width=1.0 on 80 Hz mono sine: stays essentially mono (< 220 Hz LR4 crossover)
+    {
+        sw.reset();
+        std::vector<float> L(9600), R(9600);
+        for (int i = 0; i < 9600; ++i) {
+            const float v = 0.5f * std::sin(i * 0.02f);  // ~80 Hz @ 48 kHz
+            L[static_cast<size_t>(i)] = v;
+            R[static_cast<size_t>(i)] = v;
+        }
+        sw.process(L.data(), R.data(), L.data(), R.data(), 9600, 1.0);
+        double rmsSum = 0.0, rmsDiff = 0.0;
+        for (int i = 0; i < 9600; ++i) {
+            const double s = (L[static_cast<size_t>(i)] + R[static_cast<size_t>(i)]) * 0.5;
+            const double d = (L[static_cast<size_t>(i)] - R[static_cast<size_t>(i)]) * 0.5;
+            rmsSum += s * s;
+            rmsDiff += d * d;
+        }
+        rmsSum = std::sqrt(rmsSum / 9600.0);
+        rmsDiff = std::sqrt(rmsDiff / 9600.0);
+        CHECK(rmsSum > 0.01);  // signal present
+        CHECK(rmsDiff < 0.02 * rmsSum);  // sub-220 Hz stays mono
+    }
 }
 

@@ -27,13 +27,14 @@ StrataModule::StrataModule() {
     specs_[14]= {"ENVMOD", 84, -1.0, 1.0, 0.2, true, WidgetHint::Bipolar, nullptr, 0};
     specs_[15]= {"VOL", 85, -60.0, 0.0, -3.0, false, WidgetHint::Level, nullptr, 0};
     for (int i=0;i<16;++i) norm_[i]=valueToNorm(specs_[i], specs_[i].def);
+    resetDspState();
+}
+
+void StrataModule::resetDspState() {
     posSmooth_ = (float)normToValue(specs_[1], norm_[1]);
     float vol = (float)normToValue(specs_[15], norm_[15]);
     volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
     volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
-    svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
     cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
     svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
@@ -41,19 +42,10 @@ StrataModule::StrataModule() {
 
 void StrataModule::prepare(double sampleRate, int maxBlock) {
     sr_ = sampleRate;
-    int sz = std::max(maxBlock, 256);
+    int sz = std::max(maxBlock, 4096);
     if ((int)mixL_.size() < sz) { mixL_.assign(sz, 0.0f); mixR_.assign(sz, 0.0f); }
     if ((int)posBuf_.size() < sz) posBuf_.assign(sz, 0.0f);
-    posSmooth_ = (float)normToValue(specs_[1], norm_[1]);
-    float vol = (float)normToValue(specs_[15], norm_[15]);
-    volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
-    volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
-    svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
-    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
-    svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
+    resetDspState();
     atk_ = (float)normToValue(specs_[8], norm_[8]);
     dec_ = (float)normToValue(specs_[9], norm_[9]);
     sus_ = (float)normToValue(specs_[10], norm_[10]);
@@ -71,16 +63,7 @@ void StrataModule::setParam(int index, double norm) {
 
 void StrataModule::reset() {
     for (auto& v : voices_) { v.active=false; v.gate=false; v.env=0.0f; v.phase=0.0f; v.subPhase=0.0f; v.uniPhaseL=0.0f; v.uniPhaseR=0.0f; v.age=0; }
-    posSmooth_ = (float)normToValue(specs_[1], norm_[1]);
-    float vol = (float)normToValue(specs_[15], norm_[15]);
-    volGainSmooth_ = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
-    volGain_ = volGainSmooth_;
-    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
-    svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
-    cutoffSmooth_ = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
-    resoSmooth_ = (float)normToValue(specs_[13], norm_[13]);
-    svfIc1L_ = svfIc2L_ = svfIc1R_ = svfIc2R_ = 0.0f;
+    resetDspState();
 }
 
 int StrataModule::dynamicChoiceCount(int slot) const {
@@ -138,36 +121,36 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
     float posEnv = (float)normToValue(specs_[6], norm_[6]);
     float tune = (float)normToValue(specs_[7], norm_[7]);
     float atk = (float)normToValue(specs_[8], norm_[8]);
-    float dec = (float)normToValue(specs_[9], norm_[9]);
-    float sus = (float)normToValue(specs_[10], norm_[10]);
-    float rel = (float)normToValue(specs_[11], norm_[11]);
     float vol = (float)normToValue(specs_[15], norm_[15]);
     float volTarget = (vol <= -59.9f) ? 0.0f : (float)std::pow(10.0, vol/20.0);
     float cutoffBase = (float)std::clamp(20.0 * std::pow(900.0, norm_[12]), 20.0, 0.42 * sr_);
     float reso = (float)normToValue(specs_[13], norm_[13]);
     float envMod = (float)normToValue(specs_[14], norm_[14]);
     float atkStep = 1.0f / (std::max(0.001f,atk)*(float)sr_);
-    float decStep = 1.0f / (std::max(0.001f,dec)*(float)sr_);
-    float relStep = 1.0f / (std::max(0.001f,rel)*(float)sr_);
     float posCoeff = 1.0f - std::exp(-1.0f / (0.007f * (float)sr_));
     float volCoeff = 1.0f - std::exp(-1.0f / (0.007f * (float)sr_));
     const auto& bankData = lib->banks[bank];
-    if ((int)mixL_.size() < frames) { mixL_.assign(frames,0.0f); mixR_.assign(frames,0.0f); }
-    std::fill_n(mixL_.data(), frames, 0.0f);
-    std::fill_n(mixR_.data(), frames, 0.0f);
-    // Pre-compute smoothed POS once per sample (voice-count independent).
-    for (int i = 0; i < frames; ++i) {
-        posSmooth_ += (posTarget - posSmooth_) * posCoeff;
-        posBuf_[static_cast<size_t>(i)] = posSmooth_;
-    }
+    const int bufCap = static_cast<int>(std::min({mixL_.size(), mixR_.size(), posBuf_.size()}));
+    // Process audio in sub-chunks sized to pre-allocated buffers (zero heap alloc in process).
     float maxEnv = 0.0f;
+    int offset = 0;
+    while (offset < frames) {
+        const int chunk = std::min(frames - offset, bufCap);
+        // Zero this chunk's mix buffers.
+        std::fill_n(mixL_.data(), chunk, 0.0f);
+        std::fill_n(mixR_.data(), chunk, 0.0f);
+        // Pre-compute smoothed POS for this chunk (voice-count independent).
+        for (int i = 0; i < chunk; ++i) {
+            posSmooth_ += (posTarget - posSmooth_) * posCoeff;
+            posBuf_[static_cast<size_t>(i)] = posSmooth_;
+        }
     for (int v=0; v<(int)voices_.size(); ++v) {
         if (!voices_[v].active) continue;
         float noteFreq = 440.0f * powf(2.0f, (voices_[v].note + tune - 69.0f)/12.0f);
         float phaseInc = noteFreq / (float)sr_;
         float subInc = (noteFreq*0.5f) / (float)sr_;
         float detune = unison * 0.025f;
-        for (int i=0;i<frames;++i) {
+        for (int i=0;i<chunk;++i) {
             if (voices_[v].gate) {
                 voices_[v].env += atkStep;
                 if (voices_[v].env >= 1.0f) voices_[v].env = 1.0f;
@@ -231,12 +214,12 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
             if (voices_[v].subPhase >= 1.0f) voices_[v].subPhase -= 1.0f;
         }
     }
-    // remove placeholder no-op line effect by not adding
+    // SVF filter for this chunk.
     float cutoff = cutoffBase * (envMod != 0.0f ? std::pow(2.0f, envMod * maxEnv * 4.0f) : 1.0f);
     float cutoffTarget = std::clamp(cutoff, 20.0f, 0.42f * (float)sr_);
     float resoTarget = std::clamp(reso, 0.5f, 8.5f);
     const float coeff = 1.0f - std::exp(-1.0f / (0.005f * (float)sr_));
-    for (int i = 0; i < frames; ++i) {
+    for (int i = 0; i < chunk; ++i) {
         volGainSmooth_ += (volTarget - volGainSmooth_) * volCoeff;
         cutoffSmooth_ += (cutoffTarget - cutoffSmooth_) * coeff;
         resoSmooth_ += (resoTarget - resoSmooth_) * coeff;
@@ -266,10 +249,12 @@ void StrataModule::process(const MidiEvent* events, int n, const float*, const f
         svfIc2R_ = 2.0f * v2r - svfIc2R_;
         float ssR = v2r;
         float resoComp = 1.0f / (1.0f + 0.16f * std::max(0.0f, resoSmooth_ - 0.7f));
-        L[i] = ssL * volGainSmooth_ * resoComp;
-        R[i] = ssR * volGainSmooth_ * resoComp;
+        L[offset + i] = ssL * volGainSmooth_ * resoComp;
+        R[offset + i] = ssR * volGainSmooth_ * resoComp;
     }
-    // increment age
+    offset += chunk;
+    }
+    // increment age once after all chunks
     for (auto& v : voices_) if (v.active) v.age += frames;
 }
 

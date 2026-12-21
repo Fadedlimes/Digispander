@@ -46,6 +46,7 @@ private:
     bool direct_ = true;
     double phaseInc_ = 1.0;
     std::vector<float> inBuf_;
+    std::vector<float> outBuf_;
     float histL_[4]={}, histR_[4]={}, histInL_[4]={}, histInR_[4]={};
     bool histInit_ = false;
     double frac_ = 0.0;

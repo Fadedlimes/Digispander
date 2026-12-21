@@ -3,6 +3,7 @@
 // All state pre-allocated in prepare(); zero heap/locks in process().
 // Separate L/R filter & delay states -- never reuse a Biquad across L and R!
 #include <array>
+#include <cstdint>
 #include <vector>
 
 #include "Biquad.h"
@@ -81,6 +82,8 @@ private:
     double dcLx1_ = 0.0, dcLy1_ = 0.0, dcRx1_ = 0.0, dcRy1_ = 0.0;
     // Phaser feedback state (feedback is applied to the comb output before stage 0).
     double fbStateL_ = 0.0, fbStateR_ = 0.0;
+    // CRUSH decimator: xorshift32 RNG for jitter perturbation + hold/counter state.
+    uint32_t crushRng_ = 0x12345678u;
 
     // ---- DSP helpers ----
     static double dcBlock(double x, double& x1, double& y1);
