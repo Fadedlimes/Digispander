@@ -150,6 +150,10 @@ void MidiInputRouter::dispatchAt(const juce::MidiMessage& m, double nowSeconds) 
     } else if (m.isAftertouch()) {
         e.type = MidiEvent::Aftertouch;
         e.value = m.getAfterTouchValue() / 127.0;
+    } else if (m.isProgramChange()) {
+        e.type = MidiEvent::ProgramChange;
+        e.a = m.getProgramChangeNumber();
+        e.b = 0;
     } else {
         return;
     }
@@ -158,7 +162,8 @@ void MidiInputRouter::dispatchAt(const juce::MidiMessage& m, double nowSeconds) 
         const char* t = e.type == MidiEvent::NoteOn ? "NOTEON" :
                         e.type == MidiEvent::NoteOff ? "NOTEOFF" :
                         e.type == MidiEvent::CC ? "CC" :
-                        e.type == MidiEvent::PitchBend ? "PITCH" : "AFTER";
+                        e.type == MidiEvent::PitchBend ? "PITCH" :
+                        e.type == MidiEvent::ProgramChange ? "PC" : "AFTER";
         std::fprintf(stderr, "[midi] %s ch=%d a=%d b=%d val=%.3f pushed=%d\n",
                      t, e.channel + 1, e.a, e.b, e.value, ok ? 1 : 0);
     }

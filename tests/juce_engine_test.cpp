@@ -18,6 +18,9 @@
 #include "MidiRingBuffer.h"
 #include "ModuleRegistry.h"
 #include "PresetStore.h"
+#include "ProjectStore.h"
+#include "PerformanceSet.h"
+#include "SessionSync.h"
 #include "RegisterModules.h"
 #include "SessionJson.h"
 #include "WavetableBank.h"
@@ -1296,6 +1299,394 @@ int main() {
             }
         }
 #endif
+    }
+
+
+    // ---- Batch 1: PresetStore overwrite (no trailing bytes) ----
+    {
+        PresetData pd;
+        pd.moduleId = "tb303";
+        pd.name = "OVW";
+        pd.hasArp = true;
+        pd.hasConfig = false;
+        for (int i = 0; i < 16; ++i) pd.params[static_cast<size_t>(i)] = (i == 0) ? 0.123456 : (i == 15) ? 0.987654 : 0.5;
+        for (int i = 0; i < 8; ++i) pd.arp[static_cast<size_t>(i)] = (i == 2) ? 0.333333 : 0.0;
+        CHECK(PresetStore::save(pd));
+        PresetData pd2 = pd;
+        pd2.params[0] = 0.999999;
+        pd2.params[15] = 0.000001;
+        pd2.arp[2] = 0.111111;
+        pd2.name = "OVW";
+        CHECK(PresetStore::save(pd2));
+        PresetData loaded{};
+        CHECK(PresetStore::load("tb303", "OVW", loaded));
+        CHECK(std::fabs(loaded.params[0] - 0.999999) < 1e-6);
+        CHECK(std::fabs(loaded.params[15] - 0.000001) < 1e-6);
+        CHECK(std::fabs(loaded.arp[2] - 0.111111) < 1e-6);
+        PresetStore::remove("tb303", "OVW");
+    }
+
+    // ---- Batch 1: ProjectStore round-trip ----
+    {
+        namespace fs = std::filesystem;
+        const fs::path tmp = fs::temp_directory_path() / "digispander_proj_test";
+        fs::remove_all(tmp);
+        fs::create_directories(tmp);
+        const std::string dir = tmp.string();
+
+        Session s;
+        s.reset();
+        s.channelModule[0] = "tb303";
+        s.channelParam[0][0] = 0.75;
+        s.channelLfo[0][20] = 0.66;
+        s.trackInsertType[2] = 2;
+        s.trackInsertParam[2][7] = 0.8;
+        s.delayBpm = 133.0;
+        s.reverbMix = 0.42;
+        s.masterGain = 3.0;
+        s.strataUserWav.clear();
+        CHECK(ProjectStore::saveFromSession("PROJ1", s, dir));
+
+        Session target;
+        target.reset();
+        target.audioDevice = "MYAUDIO";
+        target.palette = 7;
+        target.ccBank = 0;
+        target.recordingsDir = "/tmp/rec";
+        target.vizId = "dust";
+        target.currentProjectName = "OLD";
+
+        CHECK(ProjectStore::loadIntoSession("PROJ1", target, dir));
+        CHECK(target.channelModule[0] == "tb303");
+        CHECK(std::fabs(target.channelParam[0][0] - 0.75) < 1e-9);
+        CHECK(std::fabs(target.channelLfo[0][20] - 0.66) < 1e-9);
+        CHECK(target.trackInsertType[2] == 2);
+        CHECK(std::fabs(target.trackInsertParam[2][7] - 0.8) < 1e-9);
+        CHECK(std::fabs(target.delayBpm - 133.0) < 1e-9);
+        CHECK(std::fabs(target.reverbMix - 0.42) < 1e-9);
+        CHECK(std::fabs(target.masterGain - 3.0) < 1e-9);
+        CHECK(target.audioDevice == "MYAUDIO");
+        CHECK(target.palette == 7);
+        CHECK(target.ccBank == 0);
+        CHECK(target.recordingsDir == "/tmp/rec");
+        CHECK(target.vizId == "dust");
+        CHECK(target.currentProjectName == "PROJ1");
+
+        fs::remove_all(tmp);
+    }
+
+    // ---- Batch 1: SessionSync smart reuse + Strata builtin restore ----
+    {
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setModule(0, createModule("tb303"));
+        Module* before = eng.module(0);
+        Session sess;
+        sess.reset();
+        sess.channelModule[0] = "tb303";
+        applySessionToEngine(eng, sess);
+        Module* after = eng.module(0);
+        CHECK(before == after);
+
+        eng.setModule(0, createModule("strata"));
+        Session sess2;
+        sess2.reset();
+        sess2.channelModule[0] = "strata";
+        sess2.strataUserWav.clear();
+        applySessionToEngine(eng, sess2);
+        auto* sm = dynamic_cast<StrataModule*>(eng.module(0));
+        CHECK(sm != nullptr);
+        CHECK(sm->library() != nullptr);
+    }
+
+    // ---- Batch 1: PerformanceSetStore round-trip ----
+    {
+        namespace fs = std::filesystem;
+        const fs::path tmp = fs::temp_directory_path() / "digispander_set_test";
+        fs::remove_all(tmp);
+        fs::create_directories(tmp);
+        const std::string dir = tmp.string();
+
+        PerformanceSet ps;
+        ps.name = "SET1";
+        ps.quantize = PerfQuantize::Bar4;
+        ps.midiProgramChange = true;
+        ps.slots[0].projectName = "PROJ1";
+        ps.slots[0].follow = PerfFollowAction::Next;
+        ps.slots[0].lengthBars = 8;
+        CHECK(PerformanceSetStore::save(ps, dir));
+
+        PerformanceSet loaded{};
+        CHECK(PerformanceSetStore::load("SET1", loaded, dir));
+        CHECK(loaded.quantize == PerfQuantize::Bar4);
+        CHECK(loaded.midiProgramChange);
+        CHECK(loaded.slots[0].projectName == "PROJ1");
+        CHECK(loaded.slots[0].follow == PerfFollowAction::Next);
+        CHECK(loaded.slots[0].lengthBars == 8);
+
+        PerformanceSet ps2 = ps;
+        ps2.quantize = PerfQuantize::Instant;
+        ps2.slots[0].lengthBars = 3;
+        CHECK(PerformanceSetStore::save(ps2, dir));
+        CHECK(PerformanceSetStore::load("SET1", loaded, dir));
+        CHECK(loaded.quantize == PerfQuantize::Instant);
+        CHECK(loaded.slots[0].lengthBars == 3);
+
+        PerformanceSetStore::remove("SET1", dir);
+        fs::remove_all(tmp);
+    }
+
+    // ---- Batch 1: ProgramChange routing ----
+    {
+        MidiRingBuffer ring(4096);
+        MidiInputRouter router;
+        router.bindRing(ring);
+        router.dispatch(juce::MidiMessage::programChange(1, 42));
+        MidiEvent evs[16];
+        const int n = ring.pop(evs, 16);
+        CHECK(n == 1);
+        CHECK(evs[0].type == MidiEvent::ProgramChange);
+        CHECK(evs[0].a == 42);
+
+        std::vector<float> in(static_cast<size_t>(256) * 32, 0.0f);
+        std::vector<float*> ptrs(32);
+        for (int i = 0; i < 32; ++i) ptrs[static_cast<size_t>(i)] = in.data() + static_cast<size_t>(i) * 256;
+        std::vector<float> oL(256), oR(256), uL(256), uR(256);
+
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setMidiRx(0);
+        eng.render(ptrs.data(), evs, n, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+        CHECK(eng.programChangeSeq() == 1);
+        CHECK(eng.lastProgramChange() == 42);
+        CHECK(eng.lastProgramChannel() == 0);
+
+        // channel filter: midiRx=2 (1-based) ignores channel 0 (ch1)
+        AudioEngine eng2;
+        eng2.prepare(48000.0, 256);
+        eng2.setMidiRx(2);
+        unsigned int before = eng2.programChangeSeq();
+        eng2.render(ptrs.data(), evs, n, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+        CHECK(eng2.programChangeSeq() == before);
+
+        // channel 2 (index 1) passes
+        MidiEvent ev2 = evs[0];
+        ev2.channel = 1;
+        ev2.a = 7;
+        eng2.render(ptrs.data(), &ev2, 1, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+        CHECK(eng2.programChangeSeq() == before + 1);
+        CHECK(eng2.lastProgramChange() == 7);
+        CHECK(eng2.lastProgramChannel() == 1);
+    }
+
+
+    // ---- Batch 2: Project Browser / Performance Mode UI ----
+    {
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+
+        ed.debugConfigure(0, 0, 0, 0, "");
+        ed.paint(g);
+        CHECK(!ed.debugProjectBrowser());
+        ed.debugMouseDown(250, 27);
+        CHECK(ed.debugProjectBrowser());
+        ed.paint(g);
+
+        ed.debugCloseProjectBrowser();
+        CHECK(!ed.debugProjectBrowser());
+        ed.paint(g);
+        ed.debugMouseDown(295, 27);
+        CHECK(ed.debugPerfMode());
+        ed.paint(g);
+        ed.debugMouseDown(75, 27);
+        CHECK(!ed.debugPerfMode());
+        ed.paint(g);
+    }
+
+    // ---- Batch 2: quantized bar launch ----
+    {
+        Session sess;
+        sess.reset();
+        sess.channelModule[0] = "tb303";
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        eng.setModule(0, createModule("tb303"));
+        eng.syncToSession(sess);
+
+        ProjectStore::saveFromSession("BATCH2TEST", sess);
+        Session sess2 = sess;
+        ProjectStore::saveFromSession("BATCH2TEST2", sess2);
+
+        ed.debugAssignPerfSlot(0, "BATCH2TEST", PerfQuantize::Bar1, PerfFollowAction::Hold, 4);
+        ed.debugAssignPerfSlot(1, "BATCH2TEST2", PerfQuantize::Bar1, PerfFollowAction::Hold, 4);
+
+        // activate clock
+        g_midiClock.resetWindow();
+        g_midiClock.active.store(0);
+        g_midiClock.bpm.store(0.0);
+        const double dt = 60.0 / (120.0 * 24.0);
+        const double base = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + 10.0;
+        for (int i = 0; i < 4; ++i) g_midiClock.onTickAt(base + i * dt);
+        CHECK(g_midiClock.isActiveNow());
+        ed.debugStepPerf();
+
+        ed.debugQueuePerfSlot(0);
+        CHECK(ed.debugPerfQueuedSlot() == 0);
+
+        // advance to bar boundary (96 ticks total), stepping perf clock each tick
+        for (int i = 4; i < 100; ++i) {
+            g_midiClock.onTickAt(base + i * dt);
+            ed.debugStepPerf();
+        }
+        CHECK(ed.debugPerfQueuedSlot() == -1);
+        CHECK(ed.debugPerfActiveSlot() == 0);
+
+        ProjectStore::remove("BATCH2TEST");
+        ProjectStore::remove("BATCH2TEST2");
+        PerformanceSetStore::remove("DEFAULT");
+    }
+
+
+    // ---- Multi-Pad Queue + modal sealing tests ----
+    {
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+
+        ed.debugConfigure(0, 0, 0, 0, "");
+        ed.paint(g);
+        CHECK(!ed.debugPalModal());
+        ed.debugMouseDown(355, 27);
+        CHECK(ed.debugPalModal());
+        ed.paint(g);
+        ed.debugMouseDown(355, 27);
+        CHECK(!ed.debugPalModal());
+
+        ed.debugConfigure(0, 0, 0, 0, "");
+        ed.paint(g);
+        ed.debugMouseDown(75, 27); // not PERF? open map via L? Instead open map modal via H_MAP? Use tab? We'll open by clicking map? Map button at (378,19). Use (390,27)
+        // open map modal
+        ed.debugMouseDown(390, 27);
+        CHECK(ed.debugMapModal());
+        ed.paint(g);
+        // click inside map modal at (120,90) should keep open
+        ed.debugMouseDown(120, 90);
+        CHECK(ed.debugMapModal());
+    }
+
+    // ---- Multi-Pad Cue Queue ----
+    {
+        Session sess;
+        sess.reset();
+        sess.channelModule[0] = "tb303";
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        eng.setModule(0, createModule("tb303"));
+        eng.syncToSession(sess);
+
+        ProjectStore::saveFromSession("MQ1", sess);
+        ProjectStore::saveFromSession("MQ2", sess);
+        ProjectStore::saveFromSession("MQ3", sess);
+
+        ed.debugAssignPerfSlot(0, "MQ1", PerfQuantize::Bar4, PerfFollowAction::Hold, 4);
+        ed.debugAssignPerfSlot(1, "MQ2", PerfQuantize::Bar4, PerfFollowAction::Hold, 1);
+        ed.debugAssignPerfSlot(2, "MQ3", PerfQuantize::Bar4, PerfFollowAction::Hold, 4);
+
+        g_midiClock.resetWindow();
+        const double dt = 60.0 / (120.0 * 24.0);
+        const double base = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + 10.0;
+        for (int i = 0; i < 4; ++i) g_midiClock.onTickAt(base + i * dt);
+        ed.debugStepPerf();
+
+        ed.debugQueuePerfSlot(1);
+        ed.debugQueuePerfSlot(2);
+        CHECK(ed.debugPerfQueueSize() == 2);
+
+        for (int i = 4; i < 100; ++i) { g_midiClock.onTickAt(base + i * dt); ed.debugStepPerf(); }
+        CHECK(ed.debugPerfQueueSize() == 2);
+
+        for (int i = 100; i < 388; ++i) { g_midiClock.onTickAt(base + i * dt); ed.debugStepPerf(); }
+        CHECK(ed.debugPerfActiveSlot() == 1);
+        CHECK(ed.debugPerfQueueSize() == 1);
+
+        for (int i = 388; i < 484; ++i) { g_midiClock.onTickAt(base + i * dt); ed.debugStepPerf(); }
+        CHECK(ed.debugPerfActiveSlot() == 2);
+        CHECK(ed.debugPerfQueueSize() == 0);
+
+        for (int i = 100; i < 124; ++i) { g_midiClock.onTickAt(base + i * dt); ed.debugStepPerf(); }
+        CHECK(ed.debugPerfActiveSlot() == 2);
+        CHECK(ed.debugPerfQueueSize() == 0);
+
+        ProjectStore::remove("MQ1");
+        ProjectStore::remove("MQ2");
+        ProjectStore::remove("MQ3");
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

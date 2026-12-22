@@ -103,6 +103,8 @@ void Session::reset() {
     reverbDamping = 0.4;
     reverbMix = 0.25;
     reverbType = 0;
+    currentProjectName.clear();
+    activePerfSetName = "DEFAULT";
 }
 
 }  // namespace expander

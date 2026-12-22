@@ -22,6 +22,7 @@ struct MidiClockState {
     std::atomic<int64_t> lastTickMs{0};  // ms of the last 0xF8 tick
     std::atomic<int> active{0};          // 1 while clock is flowing
     std::atomic<uint32_t> resetSeq{0};   // bumped on 0xFA (Start) to reset arp phase
+    std::atomic<uint64_t> tickCount{0};     // total ticks since last Start
 
     // Interval smoothing (only touched on the MIDI thread; not atomic).
     // Jitter-resistant estimator: fixed 48-interval ring (2 beats at 24 PPQN),
@@ -139,6 +140,7 @@ struct MidiClockState {
         }
         lastTickSec_ = nowSeconds;
         lastTickMs.store(static_cast<int64_t>(nowSeconds * 1000.0), std::memory_order_relaxed);
+        tickCount.fetch_add(1, std::memory_order_relaxed);
         active.store(1, std::memory_order_relaxed);
     }
 
@@ -162,7 +164,7 @@ struct MidiClockState {
         return isActive(std::chrono::duration<double>(now).count());
     }
 
-    void start() { resetSeq.fetch_add(1, std::memory_order_relaxed); }
+    void start() { resetSeq.fetch_add(1, std::memory_order_relaxed); tickCount.store(0, std::memory_order_relaxed); }
 
     void stopAt(double nowSeconds) {
         const double prev = lastStopSec_;

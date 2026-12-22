@@ -772,6 +772,17 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
     }
     if (ccTotal > 0) ccCount_.fetch_add(ccTotal, std::memory_order_relaxed);
 
+    for (int e = 0; e < nEv; ++e) {
+        if (workEvents_[e].type == MidiEvent::ProgramChange) {
+            const int rx = midiRx_.load(std::memory_order_relaxed);
+            if (rx == 0 || workEvents_[e].channel + 1 == rx) {
+                lastProgramChange_.store(workEvents_[e].a, std::memory_order_relaxed);
+                lastProgramChannel_.store(workEvents_[e].channel, std::memory_order_relaxed);
+                programChangeSeq_.fetch_add(1, std::memory_order_release);
+            }
+        }
+    }
+
     // Sync delay tempo to live MIDI clock when active; restore the session's
     // internal tempo on the active->inactive edge (cable unplug / timeout).
     {

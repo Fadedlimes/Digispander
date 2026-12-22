@@ -25,6 +25,10 @@ ExpanderEditor::ExpanderEditor(AudioEngine& engine, Session& session, MidiRingBu
     viz_.setCycleIntervalSec(session_.vizIntervalSec);
     if (!session_.vizQueue.empty()) viz_.setQueueIds(session_.vizQueue);
     if (!viz_.setActiveId(session_.vizId.empty() ? "gol" : session_.vizId)) viz_.setActiveId("gol");
+    perfLastPcSeq_ = engine_.programChangeSeq();
+    perfLastClockResetSeq_ = g_midiClock.resetSeq.load(std::memory_order_relaxed);
+    perfLastTimerSec_ = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    loadPerfSet(session_.activePerfSetName.empty() ? std::string("DEFAULT") : session_.activePerfSetName);
     startTimerHz(30);
     setSize(kVW * 2, kVH * 2);
     ccFocusScreen_ = session_.ccFocus;
@@ -282,6 +286,8 @@ void ExpanderEditor::timerCallback() {
             }
         }
     }
+    stepPerformanceClock();
+    if (perfRunning_ || !perfQueue_.empty()) repaint();
     repaint();
 }
 

@@ -10,6 +10,7 @@
 #include "MidiInputRouter.h"
 #include "MidiRingBuffer.h"
 #include "Module.h"
+#include "PerformanceSet.h"
 #include "PixelVisualizer.h"
 
 namespace expander {
@@ -83,6 +84,21 @@ public:
     int  debugGetGridRow() const { return gridRow_; }
     int  debugGetGridCol() const { return gridCol_; }
     void debugTimerTick() { timerCallback(); }  // deterministic 30 Hz tick for tests
+    bool debugPerfMode() const { return perfMode_; }
+    bool debugPalModal() const { return palModal_; }
+    bool debugMapModal() const { return mapModal_; }
+    bool debugProjectBrowser() const { return projectBrowser_; }
+    void debugCloseProjectBrowser() { closeProjectBrowser(); }
+    void debugClosePerfSetBrowser() { closePerfSetBrowser(); }
+    int debugPerfActiveSlot() const { return perfActiveSlot_; }
+    int debugPerfQueuedSlot() const { return perfQueue_.empty() ? -1 : perfQueue_.front(); }
+    int debugPerfQueueSize() const { return static_cast<int>(perfQueue_.size()); }
+    bool debugPerfHasPreload(int slot) const { return (slot>=0 && slot<16) ? perfHasPreload_[static_cast<size_t>(slot)] : false; }
+    double debugPerfTotalBeats() const { return perfTotalBeats_; }
+    double debugPerfTargetLaunchBeat() const { return perfTargetLaunchBeat_; }
+    void debugAssignPerfSlot(int slot, const std::string& projectName, PerfQuantize q = PerfQuantize::Bar1, PerfFollowAction f = PerfFollowAction::Hold, int bars = 4);
+    void debugStepPerf() { stepPerformanceClock(); }
+    void debugQueuePerfSlot(int slot) { queuePerfSlot(slot); }
     float debugCcFlashSynth(int s) const { return (s >= 0 && s < 16) ? ccFlashSynth_[s] : 0.0f; }
     float debugCcFlashArp(int s) const { return (s >= 0 && s < 8) ? ccFlashArp_[s] : 0.0f; }
     float debugCcFlashLfo(int s) const { return (s >= 0 && s < 24) ? ccFlashLfo_[s] : 0.0f; }
@@ -181,6 +197,35 @@ private:
     void loadPresetAt(int index);
     void savePresetNamed();
     void deletePresetAt(int index);
+
+    // Project browser / performance mode (implemented in ExpanderEditorPerf.cpp).
+    void refreshProjectList();
+    void openProjectBrowser(int assignPerfSlot = -1);
+    void closeProjectBrowser();
+    void loadProjectAt(int index);
+    void saveProjectCurrent();
+    void saveProjectNamed();
+    void deleteProjectAt(int index);
+    void newProjectInit();
+    void drawProjectBrowser();
+
+    void loadPerfSet(const std::string& name);
+    void savePerfSet();
+    void preloadPerformanceSet();
+    void queuePerfSlot(int slot);
+    void launchPerfSlot(int slot);
+    void captureCurToPerfSlot(int slot);
+    void stepPerformanceClock();
+    void drawPerformanceView();
+    void refreshPerfSetList();
+    void openPerfSetBrowser();
+    void closePerfSetBrowser();
+    void loadPerfSetAt(int index);
+    void savePerfSetNamed();
+    void deletePerfSetAt(int index);
+    void drawPerfSetBrowser();
+    void drawPerfHelpModal();
+
 
     // Strata user wavetable browser modal.
     void openStrataUserModal();
@@ -290,6 +335,37 @@ private:
     int presetIndex_ = 0;
     juce::String presetName_;
 
+    // Project browser overlay.
+    bool projectBrowser_ = false;
+    int projectMode_ = 0;  // 0 browse, 1 save-name entry
+    std::vector<std::string> projectList_;
+    int projectIndex_ = 0;
+    juce::String projectName_;
+    int projectAssignPerfSlot_ = -1;
+
+    // Performance mode.
+    bool perfMode_ = false;
+    bool perfRunning_ = false;
+    PerformanceSet perfSet_;
+    std::array<Session, 16> perfPreloaded_;
+    std::array<bool, 16> perfHasPreload_{};
+    int perfCursor_ = 0;
+    int perfActiveSlot_ = -1;
+    std::vector<int> perfQueue_;
+    double perfTotalBeats_ = 0.0;
+    double perfSlotStartBeat_ = 0.0;
+    double perfTargetLaunchBeat_ = 0.0;
+    int64_t perfLastClockTicks_ = -1;
+    double perfLastTimerSec_ = 0.0;
+    uint32_t perfLastClockResetSeq_ = 0;
+    uint32_t perfLastPcSeq_ = 0;
+    bool perfSetBrowser_ = false;
+    int perfSetMode_ = 0;
+    std::vector<std::string> perfSetList_;
+    int perfSetIndex_ = 0;
+    juce::String perfSetName_;
+    bool perfHelpModal_ = false;
+
     // [I/O] device picker modal.
     bool ioModal_ = false;
     int ioSection_ = 0;  // 0 = AUDIO, 1 = MIDI
@@ -333,7 +409,13 @@ private:
         H_STRATA_USER_OPEN, H_STRATA_USER_LOAD, H_STRATA_USER_CLOSE, H_STRATA_USER_DIR,
         H_STRATA_USER_LIST, H_STRATA_USER_AUDITION,
         H_POPUP, H_POPUPITEM,
-        H_FX_PAGE, H_FX_INS_TYPE, H_FX_TRACK, H_FX_BYPASS, H_FX_RESET
+        H_FX_PAGE, H_FX_INS_TYPE, H_FX_TRACK, H_FX_BYPASS, H_FX_RESET,
+        H_PRJ, H_PRJ_LOAD, H_PRJ_SAVE, H_PRJ_SAVEAS, H_PRJ_NEW, H_PRJ_DEL,
+     H_MAP_SLOT, H_PERF_CLR_Q,
+        H_PERF, H_PERF_PAD, H_PERF_RUN, H_PERF_QUANT, H_PERF_PC,
+        H_PERF_CAP, H_PERF_ASSIGN, H_PERF_CLR, H_PERF_FOLLOW, H_PERF_LEN,
+        H_PERF_SET_OPEN, H_PERF_SET_SAVE, H_PERF_SET_LOAD, H_PERF_SET_NEW, H_PERF_SET_SAVEAS, H_PERF_SET_DEL,
+     H_PERF_HELP
     };
 
     // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 FX) -> engine activeTab

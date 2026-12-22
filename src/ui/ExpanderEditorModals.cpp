@@ -87,7 +87,7 @@ void ExpanderEditor::savePresetNamed() {
     if (pd.hasArp)
         for (int i = 0; i < 8; ++i) {
             float v = engine_.arpMirror(selectedChannel_, i);
-            if (v < 0.0f) v = 0.0f;
+            if (v < 0.0f) v = static_cast<float>(session_.channelArp[static_cast<size_t>(selectedChannel_)][static_cast<size_t>(i)]);
             pd.arp[static_cast<size_t>(i)] = v;
         }
     if (pd.hasConfig)
@@ -219,6 +219,7 @@ void ExpanderEditor::drawOptModal() {
 }
 
 void ExpanderEditor::drawVizModal() {
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);
     auto P = [&](int x, int y, bool on) {
         if (x >= 0 && y >= 0 && x < kVW && y < kVH) fb_[static_cast<size_t>(y) * kVW + x] = on;
     };
@@ -280,6 +281,7 @@ void ExpanderEditor::drawVizModal() {
 }
 
 void ExpanderEditor::drawPresetBrowser() {
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);
     auto P = [&](int x, int y, bool on) {
         if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
     };
@@ -375,6 +377,7 @@ void ExpanderEditor::applyIoSelection() {
 }
 
 void ExpanderEditor::drawIoModal() {
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);
     auto P = [&](int x, int y, bool on) {
         if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
     };
@@ -418,6 +421,7 @@ void ExpanderEditor::drawIoModal() {
 }
 
 void ExpanderEditor::drawMapModal() {
+    addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);
     auto P = [&](int x, int y, bool on) {
         if (x >= 0 && x < kVW && y >= 0 && y < kVH) fb_[static_cast<size_t>(y) * kVW + static_cast<size_t>(x)] = on;
     };
@@ -445,6 +449,7 @@ void ExpanderEditor::drawMapModal() {
         const int col = i / 8, row = i % 8;
         const int lx = bx + 9 + col * 174;
         const int ly = by + 26 + row * 22;
+        addHit(lx - 2, ly - 2, 168, 14, H_MAP_SLOT, i);
         int cc = engine_.slotCc(selectedChannel_, i);
         if (cc < 0) cc = ccForSlot(session_.ccBank, i);
         const int mChoice = currentMachineChoice();
@@ -458,6 +463,8 @@ void ExpanderEditor::drawMapModal() {
         if (i == mapIndex_) { R(lx - 2, ly - 2, 168, 14, true); T(lx, ly, line, false); }
         else T(lx, ly, line, true);
     }
+    T(bx + bw - 52, by + bh - 14, "[CLOSE]", true);
+    addHit(bx + bw - 56, by + bh - 16, 48, 14, H_MAP, 0);
     T(bx + 9, by + bh - 14, mapLearn_ ? "TURN KNOB TO BIND  ESC" : "UP/DN SLOT  SPACE LEARN  ESC", true);
 }
 
@@ -582,6 +589,9 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
             labels.push_back("TRK " + juce::String(t + 1));
         sel = selectedTrack_;
         if (sel < 0 || sel >= nTrk) sel = 0;
+    } else if (tab == 8) {
+        for (int i = 0; i < 32; ++i) labels.push_back(juce::String(i + 1) + "B");
+        sel = std::clamp(perfSet_.slots[static_cast<size_t>(perfCursor_)].lengthBars - 1, 0, 31);
     } else return false;
 
     const int N = static_cast<int>(labels.size());
@@ -722,7 +732,12 @@ void ExpanderEditor::applyChoicePopup(int idx) {
             }
             break;
         }
-        default: break;
+                case 8: {
+            perfSet_.slots[static_cast<size_t>(perfCursor_)].lengthBars = std::clamp(idx + 1, 1, 32);
+            savePerfSet();
+            break;
+        }
+default: break;
     }
     choicePopup_.open = false;
     repaint();

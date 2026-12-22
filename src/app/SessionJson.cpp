@@ -166,6 +166,8 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("strataUserWav", juce::String(s.strataUserWav));
     obj->setProperty("ccBank", s.ccBank);
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
+    obj->setProperty("currentProjectName", juce::String(s.currentProjectName));
+    obj->setProperty("activePerfSetName", juce::String(s.activePerfSetName));
     return juce::var(obj.get());
 }
 
@@ -377,6 +379,8 @@ Session SessionJson::fromVar(const juce::var& v) {
     if (obj->hasProperty("recordingsDir")) s.recordingsDir = obj->getProperty("recordingsDir").toString().toStdString();
     if (obj->hasProperty("wavetablesDir")) s.wavetablesDir = obj->getProperty("wavetablesDir").toString().toStdString();
     if (obj->hasProperty("strataUserWav")) s.strataUserWav = obj->getProperty("strataUserWav").toString().toStdString();
+    if (obj->hasProperty("currentProjectName")) s.currentProjectName = obj->getProperty("currentProjectName").toString().toStdString();
+    if (obj->hasProperty("activePerfSetName")) s.activePerfSetName = obj->getProperty("activePerfSetName").toString().toStdString();
     if (obj->hasProperty("ccBank")) s.ccBank = obj->getProperty("ccBank");
     if (obj->hasProperty("deviceMode")) {
         const int m = obj->getProperty("deviceMode");

@@ -31,7 +31,7 @@ struct ParamSpec {
 };
 
 struct MidiEvent {
-    enum Type { NoteOn, NoteOff, CC, PitchBend, Aftertouch };
+    enum Type { NoteOn, NoteOff, CC, PitchBend, Aftertouch, ProgramChange };
     Type type;
     int channel;
     int a;

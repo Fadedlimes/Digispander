@@ -1,6 +1,7 @@
 #include "PresetStore.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 
 #include <juce_core/juce_core.h>
@@ -20,6 +21,37 @@ std::string homeConfig() {
 juce::File dirFor(const std::string& moduleId) {
     return juce::File(juce::String(homeConfig()) + "/presets/" + juce::String(moduleId));
 }
+std::string sanitizeName(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    // trim leading whitespace
+    size_t start = 0;
+    while (start < raw.size() && std::isspace(static_cast<unsigned char>(raw[start]))) ++start;
+    size_t end = raw.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(raw[end-1]))) --end;
+    for (size_t i = start; i < end; ++i) {
+        char ch = raw[i];
+        if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' ||
+            ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+            out.push_back('_');
+            continue;
+        }
+        // strip ".."
+        if (ch == '.' && i + 1 < end && raw[i+1] == '.') {
+            out.push_back('_');
+            ++i;
+            continue;
+        }
+        out.push_back(ch);
+    }
+    // trim again
+    while (!out.empty() && std::isspace(static_cast<unsigned char>(out.back()))) out.pop_back();
+    size_t s2 = 0;
+    while (s2 < out.size() && std::isspace(static_cast<unsigned char>(out[s2]))) ++s2;
+    if (s2) out.erase(0, s2);
+    return out;
+}
+
 }  // namespace
 
 std::string PresetStore::rootDir() { return homeConfig() + "/presets"; }
@@ -40,12 +72,13 @@ std::vector<std::string> PresetStore::list(const std::string& moduleId) {
 }
 
 bool PresetStore::save(const PresetData& p) {
-    if (p.moduleId.empty() || p.name.empty()) return false;
+    const std::string safeName = sanitizeName(p.name);
+    if (p.moduleId.empty() || safeName.empty()) return false;
     juce::File dir = dirFor(p.moduleId);
     dir.createDirectory();
     auto obj = juce::var(new juce::DynamicObject());
     obj.getDynamicObject()->setProperty("moduleId", juce::String(p.moduleId));
-    obj.getDynamicObject()->setProperty("name", juce::String(p.name));
+    obj.getDynamicObject()->setProperty("name", juce::String(safeName));
     juce::Array<juce::var> pa;
     for (double v : p.params) pa.add(v);
     obj.getDynamicObject()->setProperty("params", juce::var(pa));
@@ -59,15 +92,14 @@ bool PresetStore::save(const PresetData& p) {
         for (double v : p.configParams) ca.add(v);
         obj.getDynamicObject()->setProperty("configParams", juce::var(ca));
     }
-    juce::FileOutputStream out(dir.getChildFile(juce::String(p.name) + ".json"));
-    if (out.openedOk() == false) return false;
     const juce::String js = juce::JSON::toString(obj);
-    out.write(js.toRawUTF8(), static_cast<size_t>(js.getNumBytesAsUTF8()));
-    return true;
+    return dir.getChildFile(juce::String(safeName) + ".json").replaceWithText(js);
 }
 
 bool PresetStore::load(const std::string& moduleId, const std::string& name, PresetData& out) {
-    juce::File f = dirFor(moduleId).getChildFile(juce::String(name) + ".json");
+    const std::string safeName = sanitizeName(name);
+    if (safeName.empty()) return false;
+    juce::File f = dirFor(moduleId).getChildFile(juce::String(safeName) + ".json");
     if (!f.existsAsFile()) return false;
     const juce::var v = juce::JSON::parse(f.loadFileAsString());
     if (!v.isObject()) return false;
@@ -93,7 +125,9 @@ bool PresetStore::load(const std::string& moduleId, const std::string& name, Pre
 }
 
 bool PresetStore::remove(const std::string& moduleId, const std::string& name) {
-    juce::File f = dirFor(moduleId).getChildFile(juce::String(name) + ".json");
+    const std::string safeName = sanitizeName(name);
+    if (safeName.empty()) return false;
+    juce::File f = dirFor(moduleId).getChildFile(juce::String(safeName) + ".json");
     if (!f.existsAsFile()) return false;
     return f.deleteFile();
 }

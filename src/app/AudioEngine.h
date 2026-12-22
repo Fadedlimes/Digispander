@@ -190,6 +190,9 @@ public:
     unsigned int trackCcSeq() const { return trackCcSeq_.load(std::memory_order_relaxed); }
     unsigned int pageFlipSeq() const { return pageFlipSeq_.load(std::memory_order_relaxed); }
     int lastCcNumber() const { return lastCcNumber_.load(std::memory_order_relaxed); }
+    unsigned int programChangeSeq() const { return programChangeSeq_.load(std::memory_order_acquire); }
+    int lastProgramChange() const { return lastProgramChange_.load(std::memory_order_relaxed); }
+    int lastProgramChannel() const { return lastProgramChannel_.load(std::memory_order_relaxed); }
     // Send status helpers for MASTER tab visibility
     float trackSendDelay(int track) const { return (track >= 0 && track < kNumTracks) ? tracks_[static_cast<size_t>(track)].sendDelay : 0.0f; }
     float trackSendReverb(int track) const { return (track >= 0 && track < kNumTracks) ? tracks_[static_cast<size_t>(track)].sendReverb : 0.0f; }
@@ -309,6 +312,9 @@ private:
     std::atomic<unsigned int> insertCcSeq_{0};
     std::atomic<unsigned int> pageFlipSeq_{0};
     std::atomic<int> lastCcNumber_{-1};
+    std::atomic<int> lastProgramChange_{-1};
+    std::atomic<int> lastProgramChannel_{-1};
+    std::atomic<unsigned int> programChangeSeq_{0};
     std::array<std::array<int, 16>, kNumChannels> ccMap_;
 
     // CC soft-takeover (pickup) state (audio-thread only, no allocs).

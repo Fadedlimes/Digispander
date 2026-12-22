@@ -74,6 +74,8 @@ struct Session {
     std::string recordingsDir;
     std::string wavetablesDir;
     std::string strataUserWav;
+    std::string currentProjectName;
+    std::string activePerfSetName = "DEFAULT";
 
     // Visualizer selection + random queue.
     std::string vizId = "gol";

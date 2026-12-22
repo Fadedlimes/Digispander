@@ -23,7 +23,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
     switch (action) {
         case H_CH: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); lastFlwChannel_ = -1; break;
         case H_RX: midiRx_ = (midiRx_ + 1) % 17; engine_.setMidiRx(midiRx_); break;  // 0..16
-        case H_TAB: tab_ = arg; engine_.setActiveTab(uiTabToEngineTab(tab_)); break;
+        case H_TAB: perfMode_ = false; tab_ = arg; engine_.setActiveTab(uiTabToEngineTab(tab_)); break;
         case H_TRACK: selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); break;
         case H_TRACKSELECT: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
         case H_MODULE: {
@@ -154,6 +154,30 @@ void ExpanderEditor::handleHit(int action, int arg) {
         case H_PRSLOAD: loadPresetAt(arg); break;
         case H_PRSSAVE: presetMode_ = 1; presetName_ = "PATCH-01"; repaint(); break;
         case H_PRSDEL: deletePresetAt(presetIndex_); break;
+        case H_PRJ: openProjectBrowser(); break;
+        case H_PRJ_LOAD: loadProjectAt(arg); break;
+        case H_PRJ_SAVE: saveProjectCurrent(); break;
+        case H_PRJ_SAVEAS: projectMode_ = 1; projectName_ = "PROJ-01"; repaint(); break;
+        case H_PRJ_NEW: newProjectInit(); break;
+        case H_PRJ_DEL: deleteProjectAt(projectIndex_); break;
+        case H_PERF: perfMode_ = !perfMode_; repaint(); break;
+        case H_PERF_PAD: perfCursor_ = arg; queuePerfSlot(arg); repaint(); break;
+        case H_PERF_RUN: perfRunning_ = !perfRunning_; if (perfRunning_) perfLastTimerSec_ = juce::Time::getMillisecondCounterHiRes() * 0.001; repaint(); break;
+        case H_PERF_QUANT: perfSet_.quantize = static_cast<PerfQuantize>((static_cast<int>(perfSet_.quantize) + 1) % 5); savePerfSet(); repaint(); break;
+        case H_PERF_PC: perfSet_.midiProgramChange = !perfSet_.midiProgramChange; savePerfSet(); repaint(); break;
+        case H_PERF_CAP: captureCurToPerfSlot(perfCursor_); repaint(); break;
+        case H_PERF_ASSIGN: openProjectBrowser(perfCursor_); break;
+        case H_PERF_CLR: perfSet_.slots[static_cast<size_t>(perfCursor_)].projectName.clear(); if (perfActiveSlot_ == perfCursor_) perfActiveSlot_ = -1; perfQueue_.erase(std::remove(perfQueue_.begin(), perfQueue_.end(), perfCursor_), perfQueue_.end()); preloadPerformanceSet(); savePerfSet(); repaint(); break;
+        case H_PERF_CLR_Q: perfQueue_.clear(); repaint(); break;
+        case H_PERF_FOLLOW: { int f = static_cast<int>(perfSet_.slots[static_cast<size_t>(perfCursor_)].follow); f = (f + 1) % 3; perfSet_.slots[static_cast<size_t>(perfCursor_)].follow = static_cast<PerfFollowAction>(f); savePerfSet(); repaint(); break; }
+        case H_PERF_LEN: tryOpenChoicePopup(8, -1, 100, 313, 72, 15); break;
+        case H_PERF_SET_OPEN: openPerfSetBrowser(); break;
+        case H_PERF_SET_SAVE: savePerfSet(); repaint(); break;
+        case H_PERF_SET_LOAD: loadPerfSetAt(arg); break;
+        case H_PERF_SET_NEW: perfSetMode_ = 1; perfSetName_ = "PERF-01"; repaint(); break;
+        case H_PERF_SET_SAVEAS: perfSetMode_ = 1; perfSetName_ = "PERF-01"; repaint(); break;
+        case H_PERF_SET_DEL: deletePerfSetAt(perfSetIndex_); break;
+        case H_PERF_HELP: perfHelpModal_ = !perfHelpModal_; repaint(); break;
         case H_IO: if (ioModal_) closeIoModal(); else openIoModal(); break;
         case H_IOLOAD: ioIndex_ = arg; applyIoSelection(); break;
         case H_PAL:
@@ -177,6 +201,7 @@ void ExpanderEditor::handleHit(int action, int arg) {
             break;
         }
         case H_MAP: if (mapModal_) closeMapModal(); else openMapModal(); break;
+        case H_MAP_SLOT: if (mapIndex_ == arg) mapLearn_ = !mapLearn_; else { mapIndex_ = arg; mapLearn_ = true; } repaint(); break;
         case H_USB: usbSend_ = !usbSend_; engine_.setUsbSend(usbSend_); session_.usbSend = usbSend_; break;
         case H_CCBANK: {
             session_.ccBank ^= 1;
@@ -603,6 +628,47 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         return true;
     }
 
+    if (perfHelpModal_) {
+        if (kc == juce::KeyPress::escapeKey || kc == juce::KeyPress::returnKey || kc == ' ') { perfHelpModal_ = false; repaint(); return true; }
+        return true;
+    }
+
+    if (projectBrowser_) {
+        const int pn = static_cast<int>(projectList_.size());
+        if (projectMode_ == 1) {
+            if (kc == juce::KeyPress::escapeKey) { projectMode_ = 0; repaint(); return true; }
+            if (kc == juce::KeyPress::returnKey) { saveProjectNamed(); return true; }
+            if (kc == juce::KeyPress::backspaceKey) { projectName_ = projectName_.dropLastCharacters(1); repaint(); return true; }
+            if (kc >= 32 && kc < 127) { projectName_ += juce::String::charToString(static_cast<char>(kc)); repaint(); return true; }
+            return true;
+        }
+        if (kc == juce::KeyPress::escapeKey) { closeProjectBrowser(); return true; }
+        if (kc == juce::KeyPress::upKey) { if (pn > 0) projectIndex_ = (projectIndex_ + pn - 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (pn > 0) projectIndex_ = (projectIndex_ + 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) { loadProjectAt(projectIndex_); return true; }
+        if (kc == 's' || kc == 'S') { saveProjectCurrent(); return true; }
+        if (kc == 'n' || kc == 'N') { newProjectInit(); return true; }
+        if (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey) { deleteProjectAt(projectIndex_); return true; }
+        return true;
+    }
+
+    if (perfSetBrowser_) {
+        const int pn = static_cast<int>(perfSetList_.size());
+        if (perfSetMode_ == 1) {
+            if (kc == juce::KeyPress::escapeKey) { perfSetMode_ = 0; repaint(); return true; }
+            if (kc == juce::KeyPress::returnKey) { savePerfSetNamed(); return true; }
+            if (kc == juce::KeyPress::backspaceKey) { perfSetName_ = perfSetName_.dropLastCharacters(1); repaint(); return true; }
+            if (kc >= 32 && kc < 127) { perfSetName_ += juce::String::charToString(static_cast<char>(kc)); repaint(); return true; }
+            return true;
+        }
+        if (kc == juce::KeyPress::escapeKey) { closePerfSetBrowser(); return true; }
+        if (kc == juce::KeyPress::upKey) { if (pn > 0) perfSetIndex_ = (perfSetIndex_ + pn - 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (pn > 0) perfSetIndex_ = (perfSetIndex_ + 1) % pn; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) { loadPerfSetAt(perfSetIndex_); return true; }
+        if (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey) { deletePerfSetAt(perfSetIndex_); return true; }
+        return true;
+    }
+
     if (presetBrowser_) {
         const int pn = static_cast<int>(presetList_.size());
         if (presetMode_ == 1) {
@@ -621,20 +687,30 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         return true;
     }
 
+    if (perfMode_ && !projectBrowser_ && !perfSetBrowser_ && !presetBrowser_ && !ioModal_ && !mapModal_ && !vizModal_ && !optModal_ && !palModal_ && !help_ && !strataUserModal_) {
+        if (kc == juce::KeyPress::upKey) { if (perfCursor_ >= 4) perfCursor_ -= 4; repaint(); return true; }
+        if (kc == juce::KeyPress::downKey) { if (perfCursor_ < 12) perfCursor_ += 4; repaint(); return true; }
+        if (kc == juce::KeyPress::leftKey) { if (perfCursor_ % 4 > 0) --perfCursor_; repaint(); return true; }
+        if (kc == juce::KeyPress::rightKey) { if (perfCursor_ % 4 < 3) ++perfCursor_; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) { queuePerfSlot(perfCursor_); repaint(); return true; }
+        if (kc == juce::KeyPress::spaceKey) { perfRunning_ = !perfRunning_; if (perfRunning_) perfLastTimerSec_ = juce::Time::getMillisecondCounterHiRes() * 0.001; repaint(); return true; }
+    }
+
     const int n = session_.profile.activeChannels;
     auto setTab = [this](int t) {
+        perfMode_ = false;
         tab_ = t;
         focusLevel_ = 0;
         engine_.setActiveTab(uiTabToEngineTab(t));
     };
-    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 6) % 6); };
+    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 5) % 5); };
 
-    if (kc == juce::KeyPress::F1Key) { setTab(0); repaint(); return true; }
-    if (kc == juce::KeyPress::F2Key) { setTab(1); repaint(); return true; }
-    if (kc == juce::KeyPress::F3Key) { setTab(2); repaint(); return true; }
-    if (kc == juce::KeyPress::F4Key) { setTab(3); repaint(); return true; }
-    if (kc == juce::KeyPress::F5Key) { setTab(4); repaint(); return true; }
-    if (kc == juce::KeyPress::F6Key) { setTab(5); repaint(); return true; }
+    if (kc == juce::KeyPress::F1Key) { perfMode_ = false; setTab(0); repaint(); return true; }
+    if (kc == juce::KeyPress::F2Key) { perfMode_ = false; setTab(1); repaint(); return true; }
+    if (kc == juce::KeyPress::F3Key) { perfMode_ = false; setTab(2); repaint(); return true; }
+    if (kc == juce::KeyPress::F4Key) { perfMode_ = false; setTab(3); repaint(); return true; }
+    if (kc == juce::KeyPress::F5Key) { perfMode_ = false; setTab(4); repaint(); return true; }
+    if (kc == juce::KeyPress::F6Key) { perfMode_ = !perfMode_; repaint(); return true; }
     if (kc == 'q' || kc == 'Q') { cycleTab(-1); repaint(); return true; }
     if (kc == 'e' || kc == 'E') { cycleTab(1); repaint(); return true; }
     if (kc == juce::KeyPress::tabKey) { cycleTab(key.getModifiers().isShiftDown() ? -1 : 1); repaint(); return true; }
@@ -1143,17 +1219,58 @@ void ExpanderEditor::mouseDown(const juce::MouseEvent& e) {
 }
 
 void ExpanderEditor::handleMouseDown(int x, int y) {
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_ || projectBrowser_ || perfSetBrowser_ || perfHelpModal_;
     if (modalOpen) {
         dragParam_ = -1;
         for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
             const Hit& h = *it;
             if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
                 if (h.action == H_MODAL_BG) {
-                    if (palModal_ && editingHexTarget_ != 0) { editingHexTarget_ = 0; repaint(); return; }
-                    if (strataUserModal_) { strataUserModal_ = false; repaint(); return; }
-                    const int bx=20,by=42,bw=440,bh=276;
-                    if (x < bx || x >= bx+bw || y < by || y >= by+bh) { if (palModal_) palModal_=false; if (optModal_) optModal_=false; repaint(); }
+                    if (palModal_) {
+                        if (editingHexTarget_ != 0) { editingHexTarget_ = 0; repaint(); return; }
+                        if (x < 20 || x >= 20 + 440 || y < 42 || y >= 42 + 276) { palModal_ = false; repaint(); }
+                        return;
+                    }
+                    if (optModal_) {
+                        if (x < 8 || x >= 8 + 464 || y < 14 || y >= 14 + 320) { optModal_ = false; repaint(); }
+                        return;
+                    }
+                    if (vizModal_) {
+                        if (x < 30 || x >= 30 + 420 || y < 38 || y >= 38 + 298) { vizModal_ = false; repaint(); }
+                        return;
+                    }
+                    if (ioModal_) {
+                        if (x < 60 || x >= 60 + 360 || y < 45 || y >= 45 + 270) { closeIoModal(); }
+                        return;
+                    }
+                    if (mapModal_) {
+                        if (x < 60 || x >= 60 + 360 || y < 45 || y >= 45 + 270) { mapModal_ = false; mapLearn_ = false; repaint(); }
+                        return;
+                    }
+                    if (presetBrowser_) {
+                        if (x < 60 || x >= 60 + 360 || y < 45 || y >= 45 + 270) { presetBrowser_ = false; presetMode_ = 0; repaint(); }
+                        return;
+                    }
+                    if (projectBrowser_) {
+                        if (x < 40 || x >= 40 + 400 || y < 42 || y >= 42 + 280) { projectBrowser_ = false; projectMode_ = 0; projectAssignPerfSlot_ = -1; repaint(); }
+                        return;
+                    }
+                    if (perfSetBrowser_) {
+                        if (x < 60 || x >= 60 + 360 || y < 45 || y >= 45 + 270) { perfSetBrowser_ = false; perfSetMode_ = 0; repaint(); }
+                        return;
+                    }
+                    if (perfHelpModal_) {
+                        if (x < 36 || x >= 36 + 408 || y < 40 || y >= 40 + 280) { perfHelpModal_ = false; repaint(); }
+                        return;
+                    }
+                    if (help_) {
+                        if (x < 30 || x >= 30 + 420 || y < 40 || y >= 40 + 280) { help_ = false; repaint(); }
+                        return;
+                    }
+                    if (strataUserModal_) {
+                        if (x < 10 || x >= 10 + 460 || y < 16 || y >= 16 + 300) { strataUserModal_ = false; repaint(); }
+                        return;
+                    }
                     return;
                 }
                 if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
@@ -1208,30 +1325,7 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
             if (h.action == H_POPUP) { choicePopup_.open = false; repaint(); return; }
             if (h.action == H_POPUPITEM) { applyChoicePopup(h.arg); return; }
-            if (h.action == H_PAL && h.arg >= 0 && h.arg <= 5) {
-                const int sx = 20 + 60, sw = 160;
-                float t = std::clamp(float(h.x - sx) / float(std::max(1, sw - 1)), 0.0f, 1.0f);
-                int v = int(std::lround(t * 255.0f));
-                if (h.arg < 3) {
-                    juce::Colour c = juce::Colour::fromString(juce::String(session_.customBg));
-                    int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
-                    rgb[h.arg] = v;
-                    session_.customBg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
-                } else {
-                    juce::Colour c = juce::Colour::fromString(juce::String(session_.customFg));
-                    int rgb[3] = { c.getRed(), c.getGreen(), c.getBlue() };
-                    rgb[h.arg-3] = v;
-                    session_.customFg = juce::String::formatted("#%02X%02X%02X", rgb[0], rgb[1], rgb[2]).toStdString();
-                }
-                session_.palette = 16;
-                repaint();
-                return;
-            }
-            if (h.action == H_PAL && (h.arg == -5 || h.arg == -6)) {
-                editingHexTarget_ = (h.arg == -5) ? 1 : 2;
-                repaint();
-                return;
-            }
+
             if (h.action == H_MODULE) {
                 if (tryOpenModulePopup(h.x, h.y, h.w, h.h)) return;
                 handleHit(h.action, h.arg); return;
@@ -1325,7 +1419,7 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
         session_.channelParam[selectedChannel_][1] = u;
         repaint(); return;
     }
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_ || projectBrowser_ || perfSetBrowser_ || perfHelpModal_;
     if (modalOpen) return;
     if (dragParam_ < 0) return;
     if (std::abs(x - dragStartX_) > 2 || std::abs(y - dragStartY_) > 2) dragMoved_ = true;
@@ -1355,7 +1449,7 @@ void ExpanderEditor::mouseUp(const juce::MouseEvent& e) {
 
 void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
     const int x = vx(e.x), y = vy(e.y);
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_ || projectBrowser_ || perfSetBrowser_ || perfHelpModal_;
     if (modalOpen) return;
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
@@ -1386,7 +1480,7 @@ void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
 
 void ExpanderEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     const int x = vx(e.x), y = vy(e.y);
-    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_;
+    const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_ || projectBrowser_ || perfSetBrowser_ || perfHelpModal_;
     if (modalOpen) return;
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;

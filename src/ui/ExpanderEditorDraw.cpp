@@ -559,13 +559,17 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     const int txs[5] = {3, 60, 106, 146, 186};
     const int tws[5] = {55, 44, 38, 38, 44};
     for (int i = 0; i < 5; ++i) {
-        if (i == tab_) rect(txs[i], 19, tws[i], 17);
+        if (i == tab_ && !perfMode_) rect(txs[i], 19, tws[i], 17);
         else hline(txs[i], 35, tws[i]);
         text(txs[i] + 3, 24, tabs[i]);
         addHit(txs[i], 19, tws[i], 17, H_TAB, i);
     }
     text(344, 24, "PAL"); addHit(344, 19, 30, 17, H_PAL, 0);
     text(378, 24, "MAP"); addHit(378, 19, 30, 17, H_MAP, 0);
+    if (projectBrowser_) rect(238, 19, 36, 17); else hline(238, 35, 36);
+    text(245, 24, "PRJ"); addHit(238, 19, 36, 17, H_PRJ, 0);
+    if (perfMode_) rect(278, 19, 44, 17); else hline(278, 35, 44);
+    text(283, 24, "PERF"); addHit(278, 19, 44, 17, H_PERF, 0);
     text(412, 24, "OPT"); addHit(412, 19, 36, 17, H_OPT, -1);
     text(452, 24, "?");   addHit(452, 19, 18, 17, H_HELP, 0);
     hline(0, 37, kVW);
@@ -583,7 +587,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         if (d2 == slot + 1 || d2 == 17 + slot) s += engine_.lfoCcLock() ? "L3*" : "L3";
         return s;
     };
-    if (tab_ == 0) {
+    if (perfMode_) {
+        drawPerformanceView();
+    } else if (tab_ == 0) {
         const int cols = 4;
         const int tw = 114, th = 60, gx = 6, gy = bodyY;
         const int n = prof.activeChannels;
@@ -1271,6 +1277,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     addHit(4, 378, 472, 74, H_VIZ_STAGE, 0);
 
     if (help_) {
+        addHit(0, 0, kVW, kVH, H_MODAL_BG, 0);
         shadow(30, 40, 420, 280);
         chamfer(30, 40, 420, 280);
         clearBox(31, 41, 418, 278);
@@ -1282,7 +1289,7 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         };
         struct HRow { const char* key; const char* desc; };
         static const HRow rows[] = {
-            {"[ F1-F6 ]", "SWITCH TABS (TRACKS..MASTER)"},
+            {"[ F1-F6 ]", "TABS (F1-F5) / PERF (F6)"},
             {"[ 1 - 8 ]", "SELECT TRACK (2x = 9-16)"},
             {"[ ARROWS ]", "NAVIGATE GRID / TABS"},
             {"[ TAB ]", "CYCLE TABS (Q / E)"},
@@ -1305,6 +1312,9 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         }
     }
 
+    if (projectBrowser_) drawProjectBrowser();
+    if (perfSetBrowser_) drawPerfSetBrowser();
+    if (perfHelpModal_) drawPerfHelpModal();
     if (presetBrowser_) drawPresetBrowser();
     if (ioModal_) drawIoModal();
     if (mapModal_) drawMapModal();

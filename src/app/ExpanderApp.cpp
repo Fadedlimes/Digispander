@@ -10,6 +10,7 @@
 #include "ModulePlugin.h"
 #include "RegisterModules.h"
 #include "SessionJson.h"
+#include "SessionSync.h"
 #include "JuceAudioIO.h"
 #include "strata/StrataModule.h"
 #include "strata/WavetableBank.h"
@@ -35,133 +36,7 @@ juce::File ExpanderApp::sessionFile() {
 }
 
 void ExpanderApp::applySession() {
-    for (int c = 0; c < kNumChannels; ++c) {
-        const std::string& want = session_.channelModule[static_cast<size_t>(c)];
-        Module* cur = engine_.module(c);
-        if (cur == nullptr || want != cur->id()) {
-            auto mod = createModule(want);
-            if (mod != nullptr) {
-                engine_.setModule(c, std::move(mod));
-            }
-        }
-        for (int i = 0; i < 16; ++i) {
-            engine_.setChannelParam(c, i,
-                                    session_.channelParam[static_cast<size_t>(c)]
-                                        [static_cast<size_t>(i)]);
-        }
-        for (int i = 0; i < 8; ++i) {
-            engine_.setChannelArpParam(c, i,
-                                       session_.channelArp[static_cast<size_t>(c)]
-                                           [static_cast<size_t>(i)]);
-        }
-for (int i = 0; i < 16; ++i) {
-            engine_.setChannelLfoParam(c, i,
-                                    session_.channelLfo[static_cast<size_t>(c)]
-                                        [static_cast<size_t>(i)]);
-        }
-        for (int i = 0; i < 8; ++i) {
-            engine_.setChannelConfigParam(c, i,
-                                         session_.channelConfigParam[static_cast<size_t>(c)]
-                                             [static_cast<size_t>(i)]);
-            engine_.setConfigMirror(c, i, static_cast<float>(session_.channelConfigParam[static_cast<size_t>(c)][static_cast<size_t>(i)]));
-        }
-        for (int i = 0; i < 16; ++i) {
-            const int cc = session_.customCcMap[static_cast<size_t>(c)][static_cast<size_t>(i)];
-            if (cc >= 0) engine_.setSlotCc(c, i, cc);
-        }
-        engine_.setChannelGain(c, session_.channelGain[static_cast<size_t>(c)]);
-        engine_.setChannelPan(c, session_.channelPan[static_cast<size_t>(c)]);
-        engine_.setChannelSendDelay(c, session_.channelSendDelay[static_cast<size_t>(c)]);
-        engine_.setChannelSendReverb(c, session_.channelSendReverb[static_cast<size_t>(c)]);
-    }
-
-    for (int t = 0; t < kNumTracks; ++t) {
-        // setTrackFxParam seeds both the DSP and the per-track mirror (trackMirror_).
-        engine_.setFocusTrack(t);
-        const double tv[8] = {
-            session_.trackGain[static_cast<size_t>(t)] / 2.0,
-            (session_.trackLow[static_cast<size_t>(t)] + 24.0) / 48.0,
-            (session_.trackMid[static_cast<size_t>(t)] + 24.0) / 48.0,
-            (session_.trackHigh[static_cast<size_t>(t)] + 24.0) / 48.0,
-            session_.trackDrive[static_cast<size_t>(t)],
-            session_.trackSendDelay[static_cast<size_t>(t)],
-            session_.trackSendReverb[static_cast<size_t>(t)],
-            (session_.trackPan[static_cast<size_t>(t)] + 1.0) / 2.0,
-        };
-        for (int slot = 0; slot < 8; ++slot) engine_.setTrackFxParam(slot, tv[slot]);
-        engine_.setTrackFxType(t, session_.trackFxType[static_cast<size_t>(t)]);
-        // Restore per-track Drop-In FX state.
-        int insType = session_.trackInsertType[static_cast<size_t>(t)];
-        // Legacy sync: old sessions only persisted trackFxType (0=SAT,1=CRUSH,2=FOLD).
-        if (insType == 0 && session_.trackFxType[static_cast<size_t>(t)] > 0)
-            insType = session_.trackFxType[static_cast<size_t>(t)];
-        engine_.setTrackInsertType(t, insType);
-        for (int s = 0; s < 8; ++s)
-            engine_.setTrackInsertParam(t, s, session_.trackInsertParam[static_cast<size_t>(t)][static_cast<size_t>(s)]);
-        engine_.setTrackInsertBypass(t, session_.trackInsertBypass[static_cast<size_t>(t)]);
-    }
-    engine_.setFocusTrack(0);
-
-    engine_.setDelayTempo(session_.delayBpm);
-    engine_.setDelayDivision(session_.delayDivision);
-    engine_.setDelayPingPong(session_.delayPingPong);
-    engine_.setDelayFeedback(session_.delayFeedback);
-    engine_.setDelayDamping(session_.delayDamping);
-    engine_.setDelayMix(session_.delayMix);
-    engine_.setDelayType(session_.delayType);
-    engine_.setReverbSize(session_.reverbSize);
-    engine_.setReverbDecay(session_.reverbDecay);
-    engine_.setReverbDamping(session_.reverbDamping);
-    engine_.setReverbMix(session_.reverbMix);
-    engine_.setReverbType(session_.reverbType);
-    engine_.setMasterThreshold(session_.masterThreshold);
-    engine_.setMasterRatio(session_.masterRatio);
-    engine_.setMasterAttack(session_.masterAttack);
-    engine_.setMasterRelease(session_.masterRelease);
-    engine_.setMasterMakeup(session_.masterMakeup);
-    engine_.setMasterGain(session_.masterGain);
-    engine_.setMasterScSource(session_.masterScSource);
-    engine_.setMasterScHpf(session_.masterScHpf);
-    engine_.setMasterCompMix(session_.masterCompMix);
-    // Seed masterMirror_ so the MASTER tab knobs reflect the loaded session.
-    {
-        int dlyIdx = 0; double best = 1e9;
-        for (int k = 0; k < 12; ++k) {
-            double d = std::fabs(kDelayDivisions[k].beats - session_.delayDivision);
-            if (d < best) { best = d; dlyIdx = k; }
-        }
-        const double mv[16] = {
-            dlyIdx / 11.0,
-            session_.delayFeedback / 0.95,
-            session_.delayMix,
-            session_.reverbSize,
-            session_.reverbMix,
-            session_.delayDamping,
-            session_.reverbDecay,
-            session_.reverbDamping,
-            session_.masterScSource / 32.0,
-            std::log(std::max(0.5, session_.masterAttack) / 0.5) / std::log(200.0),
-            std::log(std::max(15.0, session_.masterRelease) / 15.0) / std::log(80.0),
-            session_.masterScHpf / 2000.0,
-            session_.masterCompMix,
-            (session_.masterThreshold + 40.0) / 40.0,
-            (session_.masterRatio - 1.0) / 19.0,
-            (session_.masterGain + 24.0) / 48.0,
-        };
-        for (int slot = 0; slot < 16; ++slot) engine_.setMasterFxParam(slot, mv[slot]);
-    }
-    engine_.setUsbSend(session_.usbSend);
-    engine_.setCcBank(session_.ccBank);
-    engine_.setLfoCcLock(session_.lfoCcLock);
-    // Restore Strata "USER" wavetable on startup.
-    if (!session_.strataUserWav.empty()) {
-        auto lib = strata::makeLibraryWithUserFile(session_.strataUserWav);
-        for (int c = 0; c < kNumChannels; ++c) {
-            Module* m = engine_.module(c);
-            auto* sm = dynamic_cast<StrataModule*>(m);
-            if (sm) sm->setLibrary(lib);
-        }
-    }
+    applySessionToEngine(engine_, session_);
 }
 
 void ExpanderApp::initialise(const juce::String& commandLine) {

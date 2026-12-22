@@ -257,3 +257,16 @@ TEST(plaits_pageb_filter_wired) {
     CHECK(wide > 1e-4f);
     CHECK(shut < wide * 0.5f);
 }
+
+TEST(midi_clock_tick_count_increments_and_resets) {
+    MidiClockState mc;
+    CHECK(mc.tickCount.load() == 0);
+    mc.onTickAt(1.0);
+    CHECK(mc.tickCount.load() == 1);
+    mc.onTickAt(1.0 + 60.0 / (120.0 * 24.0));
+    CHECK(mc.tickCount.load() == 2);
+    mc.start();
+    CHECK(mc.tickCount.load() == 0);
+    mc.onTickAt(2.0);
+    CHECK(mc.tickCount.load() == 1);
+}

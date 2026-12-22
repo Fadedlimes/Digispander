@@ -171,10 +171,14 @@ target_sources(Expander PRIVATE
     src/app/MidiInputRouter.cpp
     src/app/SessionJson.cpp
     src/app/PresetStore.cpp
+    src/app/SessionSync.cpp
+    src/app/ProjectStore.cpp
+    src/app/PerformanceSet.cpp
     src/app/SessionRecorder.cpp
     src/ui/ExpanderEditor.cpp
     src/ui/ExpanderEditorDraw.cpp
     src/ui/ExpanderEditorModals.cpp
+    src/ui/ExpanderEditorPerf.cpp
     src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
@@ -312,11 +316,15 @@ target_sources(expander_juce_test PRIVATE
     tests/juce_engine_test.cpp
     src/app/MidiInputRouter.cpp
     src/app/PresetStore.cpp
+    src/app/SessionSync.cpp
+    src/app/ProjectStore.cpp
+    src/app/PerformanceSet.cpp
     src/app/SessionJson.cpp
     src/app/SessionRecorder.cpp
     src/ui/ExpanderEditor.cpp
     src/ui/ExpanderEditorDraw.cpp
     src/ui/ExpanderEditorModals.cpp
+    src/ui/ExpanderEditorPerf.cpp
     src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
