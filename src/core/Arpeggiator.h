@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 #include <cstdint>
 
@@ -16,6 +17,7 @@ public:
     void reset();
 
     void setParam(int index, double norm);  // 0..7
+    void setInternalBpm(double bpm) { bpmInternal_ = std::clamp(bpm, 40.0, 240.0); }
     bool enabled() const { return arpMode_ != OFF; }
     int currentNote() const { return arpNote_; }
     bool cycleStartTriggered() const { return cycleStartTriggered_; }

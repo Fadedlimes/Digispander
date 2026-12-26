@@ -592,6 +592,10 @@ bool ExpanderEditor::tryOpenChoicePopup(int tab, int slot, int ax, int ay, int a
     } else if (tab == 8) {
         for (int i = 0; i < 32; ++i) labels.push_back(juce::String(i + 1) + "B");
         sel = std::clamp(perfSet_.slots[static_cast<size_t>(perfCursor_)].lengthBars - 1, 0, 31);
+    } else if (tab == 10) {
+        const char* modes[5] = {"DT2 [16]", "ST [12]", "DT1 [8]", "DN1 [4]", "GEN [16]"};
+        for (int i = 0; i < 5; ++i) labels.push_back(modes[i]);
+        sel = static_cast<int>(session_.profile.mode);
     } else return false;
 
     const int N = static_cast<int>(labels.size());
@@ -738,6 +742,14 @@ void ExpanderEditor::applyChoicePopup(int idx) {
             break;
         }
 default: break;
+    }
+    if (choicePopup_.tab == 10) {
+        DeviceMode dm = static_cast<DeviceMode>(std::clamp(idx, 0, 4));
+        session_.profile = DeviceProfile::forMode(dm);
+        engine_.setProfile(session_.profile);
+        choicePopup_.open = false;
+        repaint();
+        return;
     }
     choicePopup_.open = false;
     repaint();

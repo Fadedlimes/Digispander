@@ -25,6 +25,8 @@ private:
     rosic::Open303 synth_;
     std::array<double, 16> norm_;
     double sr_ = 48000.0;
+    double cutTarget_ = 800.0, cutSmooth_ = 800.0, resTarget_ = 20.0, resSmooth_ = 20.0;
+    bool firstBlock_ = true;
 };
 
 }  // namespace expander

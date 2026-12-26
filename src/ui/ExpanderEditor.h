@@ -85,12 +85,19 @@ public:
     int  debugGetGridCol() const { return gridCol_; }
     void debugTimerTick() { timerCallback(); }  // deterministic 30 Hz tick for tests
     bool debugPerfMode() const { return perfMode_; }
+    bool debugBpmEditing() const { return bpmEditing_; }
+    void debugSetBpmEditing(bool v) { bpmEditing_ = v; bpmInput_.clear(); }
     bool debugPalModal() const { return palModal_; }
     bool debugMapModal() const { return mapModal_; }
     bool debugProjectBrowser() const { return projectBrowser_; }
     void debugCloseProjectBrowser() { closeProjectBrowser(); }
     void debugClosePerfSetBrowser() { closePerfSetBrowser(); }
     int debugPerfActiveSlot() const { return perfActiveSlot_; }
+    int debugSeqPage() const { return seqPage_; }
+    int debugSeqOctave() const { return seqOctave_; }
+    int debugSeqCursorPitch() const { return seqCursorPitch_; }
+    void debugSeqSetPage(int p) { seqPage_ = std::clamp(p, 0, 3); }
+    void debugSeqSetOctave(int o) { seqOctave_ = std::clamp(o, 0, 9); }
     int debugPerfQueuedSlot() const { return perfQueue_.empty() ? -1 : perfQueue_.front(); }
     int debugPerfQueueSize() const { return static_cast<int>(perfQueue_.size()); }
     bool debugPerfHasPreload(int slot) const { return (slot>=0 && slot<16) ? perfHasPreload_[static_cast<size_t>(slot)] : false; }
@@ -217,6 +224,8 @@ private:
     void captureCurToPerfSlot(int slot);
     void stepPerformanceClock();
     void drawPerformanceView();
+    void drawSequencerView();
+    void syncSeqOctaveForTrack(int ch);
     void refreshPerfSetList();
     void openPerfSetBrowser();
     void closePerfSetBrowser();
@@ -268,6 +277,20 @@ private:
     bool usbSend_ = true;
     int tab_ = 0;     // 0 TRACKS, 1 SYNTH, 2 ARP, 3 LFO, 4 FX
     int fxPage_ = 0;  // FX tab sub-page: 0 STRIP, 1 INSERT, 2 SEND, 3 COMP
+    int seqPage_ = 0;
+    int seqOctave_ = 4;
+    int seqSelectedStep_ = -1;
+    int seqSelectedPitch_ = -1;
+    int seqSelectedNoteIdx_ = -1;
+    uint8_t seqDefaultLen_ = 1;
+    uint8_t seqDefaultVel_ = 85;
+    bool seqDefaultAcc_ = false;
+    bool seqDefaultSld_ = false;
+    std::array<int, kNumChannels> seqOctavePerTrack_{{4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4}};
+    int seqCursorStep_ = 0;
+    int seqCursorPitch_ = 60;
+    int seqAuditionPitch_ = -1;
+    int seqAuditionTicks_ = 0;
     bool ccFocusScreen_ = true;  // CC:SCRN (true) vs CC:SYNT (false)
     bool flw_ = false;           // FLW auto-follow channel (default OFF)
     bool help_ = false;          // keybind legend overlay
@@ -382,6 +405,7 @@ private:
 
     // [USER WAVETABLE] Strata user wavetable browser modal.
     bool strataUserModal_ = false;
+    bool bpmEditing_ = false; juce::String bpmInput_;
     std::string strataUserCurrentDir_;  // current folder being browsed (resets to session_.wavetablesDir on open)
     int strataUserCursor_ = 0;
     int strataUserScroll_ = 0;
@@ -415,7 +439,9 @@ private:
         H_PERF, H_PERF_PAD, H_PERF_RUN, H_PERF_QUANT, H_PERF_PC,
         H_PERF_CAP, H_PERF_ASSIGN, H_PERF_CLR, H_PERF_FOLLOW, H_PERF_LEN,
         H_PERF_SET_OPEN, H_PERF_SET_SAVE, H_PERF_SET_LOAD, H_PERF_SET_NEW, H_PERF_SET_SAVEAS, H_PERF_SET_DEL,
-     H_PERF_HELP
+     H_PERF_HELP,
+     H_SEQ_TRK, H_SEQ_PAGE, H_SEQ_LEN, H_SEQ_OCT_UP, H_SEQ_OCT_DN, H_SEQ_PLAY, H_SEQ_CLEAR, H_SEQ_DUPL, H_SEQ_CELL, H_SEQ_KEY, H_SEQ_LEN_DEC, H_SEQ_LEN_INC, H_SEQ_VEL_DEC, H_SEQ_VEL_INC, H_SEQ_DEL_NOTE, H_SEQ_PAT_OCT_DN, H_SEQ_PAT_OCT_UP, H_SEQ_NOTE_ACC, H_SEQ_NOTE_SLD,
+     H_BPM, H_TRK_MUTE, H_TRK_SOLO
     };
 
     // UI tab (0 TRACKS,1 SYNTH,2 ARP,3 LFO,4 FX) -> engine activeTab
@@ -427,6 +453,7 @@ private:
             case 2: return 1;  // ARP
             case 3: return 4;  // LFO
             case 4: return fxPage_ == 0 ? 2 : fxPage_ == 1 ? 5 : 3;  // FX: STRIP->2, INSERT->5, SEND/COMP->3
+            case 5: return 0;  // SEQ (engine uses channel synth)
             default: return 0;
         }
     }

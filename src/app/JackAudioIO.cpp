@@ -73,7 +73,7 @@ bool JackAudioIO::start(AudioEngine& engine, MidiRingBuffer& midi, const AudioCo
 
     // Discover Overwitch output port names up front so we can size our inputs.
     std::vector<std::string> owOut = collectClientPorts(cfg_.overwitchClient, true);
-    detected_ = cfg_.autoDetectProfile ? detectProfile(owOut)
+    detected_ = cfg_.autoDetectProfile ? detectProfile(owOut, cfg_.forcedMode)
                                        : DeviceProfile::forMode(cfg_.forcedMode);
     trackPortNames_ = owOut;
 
@@ -167,14 +167,15 @@ std::vector<std::string> JackAudioIO::collectClientPorts(const std::string& clie
     return result;
 }
 
-DeviceProfile JackAudioIO::detectProfile(const std::vector<std::string>& outPorts) const {
+DeviceProfile JackAudioIO::detectProfile(const std::vector<std::string>& outPorts, DeviceMode fallbackMode) const {
     int trackLines = 0;
     for (const auto& n : outPorts) {
         if (n.rfind("Track", 0) == 0) ++trackLines;
     }
     // DT2 has 32 track lines (16 L/R); DT1 has 8 mono lines.
-    return (trackLines >= 16) ? DeviceProfile::forMode(DeviceMode::DT2)
-                              : DeviceProfile::forMode(DeviceMode::DT1);
+    if (trackLines >= 16) return DeviceProfile::forMode(DeviceMode::DT2);
+    if (trackLines >= 8) return DeviceProfile::forMode(DeviceMode::DT1);
+    return DeviceProfile::forMode(fallbackMode);
 }
 
 bool JackAudioIO::connectByName(const std::string& from, const std::string& to) {

@@ -68,6 +68,7 @@ void ExpanderApp::initialise(const juce::String& commandLine) {
     cfg.connectLocal = true;
     cfg.connectUsb = true;
     cfg.preferJuce = params.contains("--juce-audio");
+    cfg.forcedMode = session_.profile.mode;
     cfg.deviceName = session_.audioDevice;  // persisted GUI choice
     for (const auto& p : getCommandLineParameterArray())
         if (p.startsWith("--audio-device=")) cfg.deviceName = p.substring(15).toStdString();

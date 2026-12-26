@@ -14,6 +14,7 @@
 #include "Reverb.h"
 #include "Compressor.h"
 #include "DeviceProfile.h"
+#include "PatternSequencer.h"
 #include "SpscRingBuffer.h"
 
 namespace expander {
@@ -136,6 +137,7 @@ public:
     void setMasterCompMix(double m);
     int masterScSource() const { return masterScSource_.load(std::memory_order_relaxed); }
     double masterAttackMs() const { return master_.attack(); }
+    double masterBpm() const { return internalDelayBpm_; }
     double masterReleaseMs() const { return master_.release(); }
     void setUsbSend(bool on) { usbSend_ = on; }
 
@@ -217,6 +219,20 @@ public:
 
     void reset();
 
+    // Pattern sequencer (per-track piano roll).
+    void setSequencerPlaying(bool p);
+    bool isSequencerPlaying() const;
+    void setTrackPattern(int track, const TrackPattern& pat);
+    const TrackPattern& trackPattern(int track) const;
+    TrackPattern& trackPattern(int track);
+    int sequencerCurrentStep(int track) const;
+    void resetSequencer();
+    void requestSequencerFlush(int track);
+    void setTrackUserMute(int track, bool m);
+    bool trackUserMute(int track) const;
+    void setTrackUserSolo(int track, bool s);
+    bool trackUserSolo(int track) const;
+
     // Export all live parameters (from the mirrors) back into a Session.
     void syncToSession(Session& s) const;
 
@@ -247,6 +263,12 @@ private:
     };
 
     std::array<Channel, kNumChannels> channels_;
+    PatternSequencer sequencer_;
+    SpscRingBuffer<MidiEvent> auditionRing_{64};
+    std::array<std::atomic<bool>, kNumChannels> userMute_{};
+    std::array<std::atomic<bool>, kNumChannels> userSolo_{};
+    std::array<float, kNumChannels> trackMuteGain_{};
+    std::array<float, kNumChannels> chanMuteGain_{};
     std::array<TrackFx, kNumTracks> tracks_;
     Delay delay_;
     // Session/internal delay tempo; restored when the external MIDI clock

@@ -30,6 +30,12 @@ AudioEngine::AudioEngine() {
     for (auto& ch : lfoMirror_)
         for (auto& p : ch) p.store(-1.0f, std::memory_order_relaxed);
     for (auto& p : masterMirror_) p.store(-1.0f, std::memory_order_relaxed);
+    for (int i = 0; i < kNumChannels; ++i) {
+        userMute_[static_cast<size_t>(i)].store(false, std::memory_order_relaxed);
+        userSolo_[static_cast<size_t>(i)].store(false, std::memory_order_relaxed);
+        trackMuteGain_[static_cast<size_t>(i)] = 1.0f;
+        chanMuteGain_[static_cast<size_t>(i)] = 1.0f;
+    }
     for (auto& c : ccMap_) c.fill(-1);
     // A double-stop recorded before this engine existed must not trip the
     // burst guard on its first block; only transitions seen from now on count.
@@ -77,6 +83,8 @@ void AudioEngine::prepare(double sampleRate, int maxBlock) {
     reverb_.prepare(sampleRate);
     reverb_.setWetOnly(true);
     master_.prepare(sampleRate);
+    sequencer_.prepare(sampleRate);
+    for (int i = 0; i < kNumChannels; ++i) { trackMuteGain_[static_cast<size_t>(i)] = 1.0f; chanMuteGain_[static_cast<size_t>(i)] = 1.0f; }
 }
 
 void AudioEngine::setModule(int channel, std::unique_ptr<Module> module) {
@@ -131,6 +139,9 @@ void AudioEngine::setChannelParam(int channel, int index, double norm) {
     // Keep the UI mirror in lockstep with the DSP for programmatic loads.
     if (index >= 0 && index < 16)
         paramMirror_[static_cast<size_t>(channel)][static_cast<size_t>(index)].store(
+            static_cast<float>(norm), std::memory_order_relaxed);
+    if (index >= 0 && index < 16 && !(prevSynthModMask_[static_cast<size_t>(channel)] & (1u << index)))
+        modParamMirror_[static_cast<size_t>(channel)][static_cast<size_t>(index)].store(
             static_cast<float>(norm), std::memory_order_relaxed);
     if (index >= 0 && index < 16) paramLatched_[static_cast<size_t>(channel)][static_cast<size_t>(index)] = false;
     if (index >= 0 && index < 16) baseParam_[static_cast<size_t>(channel)][static_cast<size_t>(index)] = static_cast<float>(norm);
@@ -267,6 +278,11 @@ void AudioEngine::setTrackSendReverb(int track, double s) {
 void AudioEngine::setDelayTempo(double bpm) {
     internalDelayBpm_ = std::clamp(bpm, 20.0, 400.0);
     delay_.setTempo(internalDelayBpm_);
+    const double norm = std::clamp((internalDelayBpm_ - 40.0) / 200.0, 0.0, 1.0);
+    for (int c = 0; c < kNumChannels; ++c) {
+        channels_[static_cast<size_t>(c)].setArpInternalBpm(internalDelayBpm_);
+        arpMirror_[static_cast<size_t>(c)][7].store(static_cast<float>(norm), std::memory_order_relaxed);
+    }
 }
 void AudioEngine::setDelayDivision(double d) { delay_.setDivision(d); }
 void AudioEngine::setDelayFeedback(double f) { delay_.setFeedback(f); }
@@ -319,6 +335,11 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
     workEvents_.clear();
     for (const auto& e : pendingNoteOffs_) { if (workEvents_.size() < workEvents_.capacity()) workEvents_.push_back(e); }
     for (int i = 0; i < nMidi; ++i) { if (workEvents_.size() < workEvents_.capacity()) workEvents_.push_back(midi[i]); }
+    {
+        MidiEvent audEv[64];
+        int nAud = static_cast<int>(auditionRing_.pop(audEv, 64));
+        for (int i = 0; i < nAud; ++i) { if (workEvents_.size() < workEvents_.capacity()) workEvents_.push_back(audEv[i]); }
+    }
     pendingNoteOffs_.clear();
     size_t w = 0;
     for (size_t i = 0; i < workEvents_.size(); ++i) {
@@ -349,6 +370,15 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
     const int scSrc = masterScSource_.load(std::memory_order_relaxed);  // 0=MAIN,1..16=TRK,17..32=CH,33..48=T*,49..64=C*
     const bool stereo = profile_.stereoTracks;
     const int nTracks = profile_.trackInputs;
+    bool anySolo = false;
+    for (int c = 0; c < profile_.activeChannels; ++c) if (userSolo_[static_cast<size_t>(c)].load(std::memory_order_relaxed)) anySolo = true;
+    auto isAudible = [&](int idx) -> bool {
+        if (idx < 0 || idx >= kNumChannels) return true;
+        if (userMute_[static_cast<size_t>(idx)].load(std::memory_order_relaxed)) return false;
+        if (anySolo && !userSolo_[static_cast<size_t>(idx)].load(std::memory_order_relaxed)) return false;
+        return true;
+    };
+    const float kMute = 1.0f - std::expf(-(1.0f / 48000.0f) / 0.003f);
     if (trackInputs != nullptr) {
     for (int t = 0; t < nTracks; ++t) {
         if (trackMute[static_cast<size_t>(t)]) {
@@ -369,13 +399,16 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             trackR_[static_cast<size_t>(i)] = static_cast<float>(inR[i] * gr);
             peak = std::max(peak, std::max(std::fabs(inL[i]), std::fabs(inR[i])));
         }
-        trackPeak_[static_cast<size_t>(t)].store(peak, std::memory_order_relaxed);
+        trackPeak_[static_cast<size_t>(t)].store(isAudible(t) ? peak : 0.0f, std::memory_order_relaxed);
         fx.eq.process(trackL_.data(), trackR_.data(), frames);
         fx.insert.process(trackL_.data(), trackR_.data(), trackL_.data(), trackR_.data(), frames);
         const bool scBypass = (scSrc >= 1 && scSrc <= kNumTracks && (scSrc - 1) == t);
+        const float tTarget = isAudible(t) ? 1.0f : 0.0f;
         for (int i = 0; i < frames; ++i) {
-            const double l = trackL_[static_cast<size_t>(i)];
-            const double r = trackR_[static_cast<size_t>(i)];
+            trackMuteGain_[static_cast<size_t>(t)] += (tTarget - trackMuteGain_[static_cast<size_t>(t)]) * kMute;
+            const float mg = trackMuteGain_[static_cast<size_t>(t)];
+            const double l = trackL_[static_cast<size_t>(i)] * mg;
+            const double r = trackR_[static_cast<size_t>(i)] * mg;
             if (scBypass) {  // T1*..T16*: dry post-FX bypasses the compressor
                 scBypassL_[static_cast<size_t>(i)] = static_cast<float>(l);
                 scBypassR_[static_cast<size_t>(i)] = static_cast<float>(r);
@@ -464,6 +497,26 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                 }
             }
         }
+        const double nowS0 = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double bpm0 = (g_midiClock.isActive(nowS0) && g_midiClock.bpm.load(std::memory_order_relaxed) > 1.0)
+                               ? g_midiClock.bpm.load(std::memory_order_relaxed) : internalDelayBpm_;
+        int seqM = 0;
+        MidiEvent seqEvts[64];
+        seqM = sequencer_.processTrack(c, bpm0, seqEvts, 64, frames);
+        for (int s = 0; s < seqM; ++s) {
+            if (chanEvents_.size() < chanEvents_.capacity()) chanEvents_.push_back(seqEvts[s]);
+            if (seqEvts[s].type == MidiEvent::NoteOn && seqEvts[s].b > 0) {
+                ++notes;
+                chNoteCount_[static_cast<size_t>(c)].fetch_add(1, std::memory_order_relaxed);
+                lastActiveChannel_.store(c, std::memory_order_relaxed);
+                VizNoteEvent vn{};
+                vn.channel = static_cast<uint8_t>(c);
+                vn.note = static_cast<uint8_t>(seqEvts[s].a);
+                vn.velocity = static_cast<uint8_t>(seqEvts[s].b);
+                vn._pad = 0;
+                vizNoteBuf_.pushOne(vn);
+            }
+        }
         if (notes > 0) noteOnCount_.fetch_add(notes, std::memory_order_relaxed);
         if (allNotesOff) {
             ch.panicNotes();  // silences arp + module; LFO phase/hold untouched
@@ -491,7 +544,7 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         {
             const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             const double bpm = (g_midiClock.isActive(nowS) && g_midiClock.bpm.load(std::memory_order_relaxed) > 1.0)
-                                   ? g_midiClock.bpm.load(std::memory_order_relaxed) : 120.0;
+                                   ? g_midiClock.bpm.load(std::memory_order_relaxed) : internalDelayBpm_;
             if (!mod->supportsArp() || !ch.arpEnabled()) {
                 for (size_t e = 0; e < chanEvents_.size(); ++e)
                     if (chanEvents_[e].type == MidiEvent::NoteOn && chanEvents_[e].b > 0) {
@@ -538,8 +591,8 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
                 float trackDelta[8] = {0};
     for (int i = 0; i < 3; ++i) {
                     const int d = ch.lfos(i).destIndex();
-                    if (d >= 1 && d <= 16) synthDelta[d - 1] += off[i];
-                    else if (d >= 17 && d <= 24) trackDelta[d - 17] += off[i];
+                    if (d >= 1 && d <= 16) synthDelta[d - 1] += off[i] * 0.5f;
+                    else if (d >= 17 && d <= 24) trackDelta[d - 17] += off[i] * 0.5f;
                 }
                 uint16_t mask = 0;
                 for (int s = 0; s < 16; ++s) {
@@ -744,9 +797,12 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
         const double sd = ch.sendDelay() + cfx.sendDelay;
         const double sr = ch.sendReverb() + cfx.sendReverb;
         const bool scBypass = (scSrc >= 17 && scSrc <= 32 && (scSrc - 17) == c);
+        const float cTarget = isAudible(c) ? 1.0f : 0.0f;
         for (int i = 0; i < frames; ++i) {
-            const double l = chanL_[static_cast<size_t>(i)];
-            const double r = chanR_[static_cast<size_t>(i)];
+            chanMuteGain_[static_cast<size_t>(c)] += (cTarget - chanMuteGain_[static_cast<size_t>(c)]) * kMute;
+            const float mg = chanMuteGain_[static_cast<size_t>(c)];
+            const double l = chanL_[static_cast<size_t>(i)] * mg;
+            const double r = chanR_[static_cast<size_t>(i)] * mg;
             if (scBypass) {  // C1*..C16*: dry post-FX bypasses the compressor
                 scBypassL_[static_cast<size_t>(i)] = static_cast<float>(l);
                 scBypassR_[static_cast<size_t>(i)] = static_cast<float>(r);
@@ -760,6 +816,9 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
             reverbInL_[static_cast<size_t>(i)] += static_cast<float>(l * sr);
             reverbInR_[static_cast<size_t>(i)] += static_cast<float>(r * sr);
         }
+        // scale synth peak for meters
+        float pk = synthPeak_[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+        synthPeak_[static_cast<size_t>(c)].store(isAudible(c) ? pk : 0.0f, std::memory_order_relaxed);
     }
 
     // Context-sensitive CC dispatch (SYNTH vs SCREEN/TRK FX/MASTER).
@@ -879,18 +938,14 @@ void AudioEngine::render(float* const* trackInputs, const MidiEvent* midi, int n
 }
 
 void AudioEngine::auditionNote(int channel, int note, int velocity, bool on) {
-    // Render one block with the note event so the module chain processes it
-    // immediately (used for preset/audition preview from the editor).
-    static thread_local float outL[512] = {};
-    static thread_local float outR[512] = {};
     MidiEvent ev{};
     ev.type = on ? MidiEvent::NoteOn : MidiEvent::NoteOff;
-    ev.channel = static_cast<uint8_t>(std::clamp(channel, 0, kNumChannels - 1));
-    ev.a = static_cast<uint8_t>(std::clamp(note, 0, 127));
-    ev.b = on ? static_cast<uint8_t>(std::clamp(velocity, 0, 127)) : 0;
+    ev.channel = std::clamp(channel, 0, kNumChannels - 1);
+    ev.a = std::clamp(note, 0, 127);
+    ev.b = on ? std::clamp(velocity, 0, 127) : 0;
     ev.sampleOffset = 0;
     ev.value = 0.0;
-    render(nullptr, &ev, 1, outL, outR, nullptr, nullptr, 256);
+    auditionRing_.push(&ev, 1);
 }
 
 void AudioEngine::setRecordingActive(bool active) {
@@ -1267,6 +1322,19 @@ void AudioEngine::dispatchCc(const MidiEvent& ev) {
     }
 }
 
+void AudioEngine::setSequencerPlaying(bool p) { sequencer_.setPlaying(p); }
+bool AudioEngine::isSequencerPlaying() const { return sequencer_.isPlaying(); }
+void AudioEngine::setTrackPattern(int track, const TrackPattern& pat) { sequencer_.setPattern(track, pat); }
+const TrackPattern& AudioEngine::trackPattern(int track) const { return sequencer_.pattern(track); }
+TrackPattern& AudioEngine::trackPattern(int track) { return sequencer_.pattern(track); }
+int AudioEngine::sequencerCurrentStep(int track) const { return sequencer_.currentStep(track); }
+void AudioEngine::resetSequencer() { sequencer_.reset(); }
+void AudioEngine::requestSequencerFlush(int track) { sequencer_.requestFlushTrack(track); }
+void AudioEngine::setTrackUserMute(int track, bool m) { if (track>=0 && track<kNumChannels) userMute_[static_cast<size_t>(track)].store(m, std::memory_order_relaxed); }
+bool AudioEngine::trackUserMute(int track) const { if (track<0 || track>=kNumChannels) return false; return userMute_[static_cast<size_t>(track)].load(std::memory_order_relaxed); }
+void AudioEngine::setTrackUserSolo(int track, bool s) { if (track>=0 && track<kNumChannels) userSolo_[static_cast<size_t>(track)].store(s, std::memory_order_relaxed); }
+bool AudioEngine::trackUserSolo(int track) const { if (track<0 || track>=kNumChannels) return false; return userSolo_[static_cast<size_t>(track)].load(std::memory_order_relaxed); }
+
 void AudioEngine::reset() {
     for (int i = 0; i < kNumChannels; ++i) {
         channels_[static_cast<size_t>(i)].reset();
@@ -1280,6 +1348,8 @@ void AudioEngine::reset() {
     delay_.reset();
     reverb_.reset();
     master_.reset();
+    sequencer_.reset();
+    for (int i = 0; i < kNumChannels; ++i) { userMute_[static_cast<size_t>(i)].store(false, std::memory_order_relaxed); userSolo_[static_cast<size_t>(i)].store(false, std::memory_order_relaxed); trackMuteGain_[static_cast<size_t>(i)] = 1.0f; chanMuteGain_[static_cast<size_t>(i)] = 1.0f; }
 }
 
 void AudioEngine::resetPickupAll() {
@@ -1355,6 +1425,10 @@ void AudioEngine::syncToSession(Session& s) const {
         }
     }
     s.lfoCcLock = lfoCcLock_.load(std::memory_order_relaxed);
+    for (int c = 0; c < kNumChannels; ++c) {
+        s.trackUserMute[static_cast<size_t>(c)] = userMute_[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+        s.trackUserSolo[static_cast<size_t>(c)] = userSolo_[static_cast<size_t>(c)].load(std::memory_order_relaxed);
+    }
     for (int t = 0; t < kNumTracks; ++t) {
         auto g = [&](int slot) { return trackMirror_[static_cast<size_t>(t)][static_cast<size_t>(slot)].load(std::memory_order_relaxed); };
         float n;

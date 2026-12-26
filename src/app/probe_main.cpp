@@ -48,6 +48,7 @@ static int runMidiDebug() {
                 case MidiEvent::CC: t = "CC"; break;
                 case MidiEvent::PitchBend: t = "PITCH"; break;
                 case MidiEvent::Aftertouch: t = "AFTER"; break;
+                case MidiEvent::ProgramChange: t = "PROG"; break;
             }
             std::printf("  [%s] ch=%d a=%d b=%d val=%.3f\n",
                         t, evs[i].channel + 1, evs[i].a, evs[i].b, evs[i].value);

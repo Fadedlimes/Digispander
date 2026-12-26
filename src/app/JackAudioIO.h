@@ -36,7 +36,7 @@ private:
     int process(jack_nframes_t nframes);
     void connectPorts();
     std::vector<std::string> collectClientPorts(const std::string& client, bool output) const;
-    DeviceProfile detectProfile(const std::vector<std::string>& outPorts) const;
+    DeviceProfile detectProfile(const std::vector<std::string>& outPorts, DeviceMode fallbackMode = DeviceMode::DT2) const;
     bool connectByName(const std::string& from, const std::string& to);
 
     jack_client_t* client_ = nullptr;

@@ -105,6 +105,12 @@ void Session::reset() {
     reverbType = 0;
     currentProjectName.clear();
     activePerfSetName = "DEFAULT";
+    trackUserMute.fill(false);
+    trackUserSolo.fill(false);
+    for (auto& pat : channelPatterns) {
+        pat.numSteps = kDefaultPatternSteps;
+        pat.clear();
+    }
 }
 
 }  // namespace expander

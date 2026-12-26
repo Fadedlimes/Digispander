@@ -1,6 +1,7 @@
 #include "Tb303Module.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "ParameterMap.h"
 
@@ -36,6 +37,13 @@ void Tb303Module::prepare(double sampleRate, int maxBlock) {
     (void)maxBlock;
     sr_ = sampleRate;
     synth_.setSampleRate(sampleRate);
+    cutTarget_ = std::clamp(20.0 * std::pow(900.0, norm_[2]), 20.0, 0.42 * sr_);
+    cutSmooth_ = cutTarget_;
+    resTarget_ = std::clamp(normToValue(specs_[3], norm_[3]), 0.0, 100.0);
+    resSmooth_ = resTarget_;
+    synth_.setCutoff(cutSmooth_);
+    synth_.setResonance(resSmooth_);
+    firstBlock_ = true;
     for (int i = 0; i < 16; ++i) {
         setParam(i, norm_[static_cast<size_t>(i)]);
     }
@@ -56,8 +64,8 @@ void Tb303Module::setParam(int index, double norm) {
     switch (index) {
         case 0: synth_.setWaveform(v); break;
         case 1: synth_.setTuning(v); break;
-        case 2: synth_.setCutoff(v); break;
-        case 3: synth_.setResonance(v); break;
+        case 2: cutTarget_ = v; break;
+        case 3: resTarget_ = v; break;
         case 4: synth_.setEnvMod(v); break;
         case 5: synth_.setDecay(v); break;
         case 6: synth_.setAccent(v); break;
@@ -95,15 +103,41 @@ void Tb303Module::process(const MidiEvent* evts, int n,
                 break;
         }
     }
+    const double kSmooth = 1.0 - std::exp(-(1.0 / sr_) / 0.006);
     for (int i = 0; i < frames; ++i) {
-        const double s = synth_.getSample();
-        L[i] = static_cast<float>(s);
-        R[i] = static_cast<float>(s);
+        if (firstBlock_) {
+            cutSmooth_ = cutTarget_;
+            resSmooth_ = resTarget_;
+            firstBlock_ = false;
+        } else {
+            cutSmooth_ += (cutTarget_ - cutSmooth_) * kSmooth;
+            resSmooth_ += (resTarget_ - resSmooth_) * kSmooth;
+        }
+        if (std::fabs(cutSmooth_ - cutTarget_) > 1e-3 || std::fabs(resSmooth_ - resTarget_) > 1e-4 || i == 0) {
+            synth_.setCutoff(cutSmooth_);
+            synth_.setResonance(resSmooth_);
+        }
+        const double ss = synth_.getSample();
+        if (!std::isfinite(ss)) {
+            synth_.allNotesOff();
+            L[i] = 0.0f;
+            R[i] = 0.0f;
+        } else {
+            L[i] = static_cast<float>(ss);
+            R[i] = static_cast<float>(ss);
+        }
     }
 }
 
 void Tb303Module::reset() {
     synth_.allNotesOff();
+    cutTarget_ = std::clamp(20.0 * std::pow(900.0, norm_[2]), 20.0, 0.42 * sr_);
+    cutSmooth_ = cutTarget_;
+    resTarget_ = std::clamp(normToValue(specs_[3], norm_[3]), 0.0, 100.0);
+    resSmooth_ = resTarget_;
+    synth_.setCutoff(cutSmooth_);
+    synth_.setResonance(resSmooth_);
+    firstBlock_ = true;
 }
 
 }  // namespace expander

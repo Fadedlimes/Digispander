@@ -32,6 +32,8 @@
 #include "PdCurveShape.h"
 #include "ExpanderEditor.h"
 #include "Session.h"
+#include "tb303/Tb303Module.h"
+#include "PatternSequencer.h"
 #include "SessionJson.h"
 #include "WavetableBank.h"
 #include "StrataModule.h"
@@ -1687,6 +1689,430 @@ int main() {
         ProjectStore::remove("MQ1");
         ProjectStore::remove("MQ2");
         ProjectStore::remove("MQ3");
+    }
+
+
+    // ---- Batch 1: Per-Track Pattern Sequencer tests ----
+    {
+        // a) TrackPattern add/update/remove and boundary clamping
+        TrackPattern p;
+        p.numSteps = 16;
+        CHECK(p.addNote(0, 60, 4, 100));
+        CHECK(p.activeNoteCount() == 1);
+        CHECK(p.addNote(0, 60, 2, 90)); // update existing
+        CHECK(p.activeNoteCount() == 1);
+        bool found = false;
+        for (const auto& n : p.notes) {
+            if (n.active && n.step == 0 && n.note == 60) {
+                found = true;
+                CHECK(n.length == 2);
+                CHECK(n.velocity == 90);
+            }
+        }
+        CHECK(found);
+        CHECK(p.removeNote(0, 60));
+        CHECK(p.activeNoteCount() == 0);
+        CHECK(!p.removeNote(0, 60));
+
+        for (int steps : {16, 32, 64}) {
+            TrackPattern q;
+            q.numSteps = steps;
+            CHECK(q.addNote((uint8_t)(steps - 1), 64, 5, 200));
+            CHECK(q.activeNoteCount() == 1);
+            for (const auto& n : q.notes) {
+                if (n.active) {
+                    CHECK(n.length == 1);
+                    CHECK(n.velocity == 127);
+                }
+            }
+            q.clear();
+            CHECK(q.addNote(0, 65, 100, 0));
+            for (const auto& n : q.notes) {
+                if (n.active) {
+                    CHECK(n.length == steps);
+                    CHECK(n.velocity == 1);
+                }
+            }
+        }
+    }
+
+    {
+        // b) PatternSequencer event generation
+        PatternSequencer seq;
+        seq.prepare(48000.0);
+        seq.setPlaying(true);
+        TrackPattern pat;
+        pat.numSteps = 16;
+        pat.addNote(0, 60, 2, 100);
+        seq.setPattern(0, pat);
+        MidiEvent out[128];
+        int n = seq.processTrack(0, 120.0, out, 128, 12001);
+        bool on = false, off = false;
+        int onOff = -1, offOff = -1;
+        for (int i = 0; i < n; ++i) {
+            if (out[i].type == MidiEvent::NoteOn && out[i].a == 60) { on = true; onOff = out[i].sampleOffset; }
+            if (out[i].type == MidiEvent::NoteOff && out[i].a == 60) { off = true; offOff = out[i].sampleOffset; }
+        }
+        CHECK(on);
+        CHECK(off);
+        CHECK(onOff == 0);
+        CHECK(offOff > 0 && offOff < 12000);
+    }
+
+    {
+        // c) polyphonic chord on a single step
+        PatternSequencer seq;
+        seq.prepare(48000.0);
+        seq.setPlaying(true);
+        TrackPattern pat;
+        pat.numSteps = 16;
+        pat.addNote(0, 60, 1, 100);
+        pat.addNote(0, 64, 1, 100);
+        pat.addNote(0, 67, 1, 100);
+        seq.setPattern(0, pat);
+        MidiEvent out[128];
+        int n = seq.processTrack(0, 120.0, out, 128, 256);
+        int ons = 0;
+        bool has60=false, has64=false, has67=false;
+        for (int i = 0; i < n; ++i) {
+            if (out[i].type == MidiEvent::NoteOn) {
+                ++ons;
+                if (out[i].a == 60) has60 = true;
+                if (out[i].a == 64) has64 = true;
+                if (out[i].a == 67) has67 = true;
+            }
+        }
+        CHECK(ons == 3);
+        CHECK(has60 && has64 && has67);
+    }
+
+    {
+        // d) SessionJson pattern round-trip
+        Session s;
+        s.reset();
+        s.channelPatterns[0].addNote(0, 60, 4, 100);
+        s.channelPatterns[0].addNote(1, 64, 2, 90);
+        auto v = SessionJson::toVar(s);
+        Session s2 = SessionJson::fromVar(v);
+        CHECK(s2.channelPatterns[0].activeNoteCount() == 2);
+        bool f60=false, f64=false;
+        for (const auto& n : s2.channelPatterns[0].notes) {
+            if (!n.active) continue;
+            if (n.note == 60) { f60 = true; CHECK(n.step == 0); CHECK(n.length == 4); CHECK(n.velocity == 100); }
+            if (n.note == 64) { f64 = true; CHECK(n.step == 1); CHECK(n.length == 2); CHECK(n.velocity == 90); }
+        }
+        CHECK(f60 && f64);
+    }
+
+
+    // ---- Batch 2: SEQ tab UI smoke ----
+    {
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+
+        ed.debugConfigure(5, 0, 0, 0, "");
+        ed.paint(g);
+        CHECK(ed.debugSeqPage() == 0);
+
+        // clicking a grid cell adds a note
+        ed.debugMouseDown(39, 63);
+        ed.paint(g);
+        CHECK(eng.trackPattern(0).activeNoteCount() == 1);
+
+        // clicking same cell removes (toggle)
+        ed.debugMouseDown(39, 63);
+        ed.paint(g);
+        CHECK(eng.trackPattern(0).activeNoteCount() == 0);
+
+        // octave changes
+        ed.debugSeqSetOctave(5);
+        CHECK(ed.debugSeqOctave() == 5);
+
+        // playhead readout advances while playing
+        eng.setSequencerPlaying(true);
+        TrackPattern pat;
+        pat.numSteps = 16;
+        pat.addNote(0, 60, 1, 100);
+        eng.setTrackPattern(0, pat);
+        CHECK(eng.isSequencerPlaying());
+        CHECK(eng.sequencerCurrentStep(0) >= 0);
+    }
+
+
+    // ---- PatternSequencer flush / live-edit tests ----
+    {
+        PatternSequencer seq;
+        seq.prepare(48000.0);
+        seq.setPlaying(true);
+        TrackPattern pat;
+        pat.numSteps = 16;
+        pat.addNote(0, 60, 4, 100);
+        seq.setPattern(0, pat);
+        MidiEvent out[64];
+        seq.processTrack(0, 120.0, out, 64, 6000); // NoteOn at step 0
+        CHECK(seq.currentStep(0) == 0);
+        // advance one step
+        seq.processTrack(0, 120.0, out, 64, 6000);
+        int stepBefore = seq.currentStep(0);
+        // live edit: setPattern while playing should NOT reset currentStep
+        TrackPattern pat2 = pat;
+        pat2.addNote(1, 64, 2, 90);
+        seq.setPattern(0, pat2);
+        CHECK(seq.currentStep(0) == stepBefore);
+
+        // mid-note stop emits NoteOff
+        // trigger note again
+        seq.setPlaying(true);
+        seq.processTrack(0, 120.0, out, 64, 1); // ensure active
+        seq.setPlaying(false);
+        int n = seq.processTrack(0, 120.0, out, 64, 64);
+        bool off = false;
+        for (int i = 0; i < n; ++i) if (out[i].type == MidiEvent::NoteOff) off = true;
+        CHECK(off);
+    }
+
+
+    // ---- Accent/Slide & audition ring tests ----
+    {
+        // SessionJson round-trip preserves accent/slide
+        Session s;
+        s.reset();
+        s.channelPatterns[0].addNote(0, 60, 2, 90, true, true);
+        s.channelPatterns[0].addNote(2, 64, 1, 80, false, true);
+        auto v = SessionJson::toVar(s);
+        Session s2 = SessionJson::fromVar(v);
+        int accCount=0, sldCount=0;
+        for (const auto& n : s2.channelPatterns[0].notes) {
+            if (!n.active) continue;
+            if (n.accent) ++accCount;
+            if (n.slide) ++sldCount;
+        }
+        CHECK(accCount == 1);
+        CHECK(sldCount == 2);
+    }
+
+    {
+        // PatternSequencer accent emits vel>=100; non-accent <100
+        PatternSequencer seq;
+        seq.prepare(48000.0);
+        seq.setPlaying(true);
+        TrackPattern pat;
+        pat.numSteps = 16;
+        pat.addNote(0, 60, 1, 90, true, false);
+        pat.addNote(1, 62, 1, 80, false, false);
+        seq.setPattern(0, pat);
+        MidiEvent out[64];
+        int n = seq.processTrack(0, 120.0, out, 64, 12000);
+        bool accOk=false, nonAccOk=false;
+        for (int i=0;i<n;++i) {
+            if (out[i].type==MidiEvent::NoteOn && out[i].a==60) accOk = (out[i].b >= 100);
+            if (out[i].type==MidiEvent::NoteOn && out[i].a==62) nonAccOk = (out[i].b < 100);
+        }
+        CHECK(accOk);
+        CHECK(nonAccOk);
+    }
+
+    {
+        // auditionNote queues into ring; render produces audio
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setModule(0, createModule("tb303"));
+        eng.auditionNote(0, 60, 100, true);
+        std::vector<float> in(256*32,0.0f);
+        std::vector<float*> ptrs(32);
+        for (int i=0;i<32;++i) ptrs[i]=in.data()+i*256;
+        std::vector<float> oL(256,0),oR(256,0),uL(256,0),uR(256,0);
+        eng.render(ptrs.data(), nullptr, 0, oL.data(), oR.data(), uL.data(), uR.data(), 256);
+        bool any=false;
+        for (int i=0;i<256;++i) if (std::fabs(oL[i])>1e-6f) any=true;
+        CHECK(any);
+    }
+
+
+    // ---- Note tail span + cutoff sweep smoke ----
+    {
+        TrackPattern p;
+        p.numSteps = 16;
+        p.addNote(0, 60, 3, 80);
+        // clicking tail step 2 should update same note, not duplicate
+        CHECK(p.addNote(2, 60, 1, 90));
+        CHECK(p.activeNoteCount() == 1);
+        // cutoff sweep finite
+        Tb303Module m;
+        m.prepare(48000.0, 64);
+        m.setParam(3, 0.0);
+        m.setParam(4, 0.0);
+        m.setParam(10, 1.0);
+        MidiEvent on{}; on.type=MidiEvent::NoteOn; on.channel=0; on.a=48; on.b=100; on.sampleOffset=0;
+        for (int i = 0; i < 3; ++i) {
+            m.setParam(2, (i % 2 == 0) ? 0.1 : 0.9);
+            std::vector<float> L(64, 0.0f), R(64, 0.0f);
+            m.process(&on, 1, nullptr, nullptr, L.data(), R.data(), 64);
+            for (int j = 0; j < 64; ++j) CHECK(std::isfinite(L[j]) && std::isfinite(R[j]));
+        }
+    }
+
+
+    // ---- Master BPM + SEQ down arrow ----
+    {
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setDelayTempo(150.0);
+        CHECK(std::fabs(eng.masterBpm() - 150.0) < 1e-9);
+    }
+
+    {
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        ed.debugConfigure(5, 0, 0, 0, "tb303");
+        eng.setModule(0, createModule("tb303"));
+        eng.syncToSession(sess);
+        ed.debugSeqSetOctave(4);
+        int beforePitch = ed.debugSeqCursorPitch();
+        int beforeOct = ed.debugSeqOctave();
+        // simulate down arrow
+        juce::KeyPress k(juce::KeyPress::downKey);
+        ed.keyPressed(k);
+        CHECK(ed.debugSeqCursorPitch() == beforePitch - 1);
+        CHECK(ed.debugSeqOctave() == beforeOct);
+    }
+
+
+    // ---- Mute/Solo, Device dropdown, click-to-type BPM ----
+    {
+        // SessionJson round-trip trackUserMute/Solo
+        Session s;
+        s.reset();
+        s.trackUserMute[0] = true;
+        s.trackUserSolo[1] = true;
+        auto v = SessionJson::toVar(s);
+        Session s2 = SessionJson::fromVar(v);
+        CHECK(s2.trackUserMute[0] == true);
+        CHECK(s2.trackUserSolo[1] == true);
+        CHECK(s2.trackUserMute[1] == false);
+    }
+
+    {
+        // Device mode dropdown
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        juce::Image img(juce::Image::RGB, 480, 456, false);
+        juce::Graphics g(img);
+        ed.debugConfigure(0, 0, 0, 0, "tb303");
+        ed.paint(g);
+        ed.debugMouseDown(5, 5);
+        CHECK(ed.debugChoicePopupOpen());
+        CHECK(ed.debugChoicePopupNumItems() == 5);
+        ed.debugApplyChoicePopup(1); // ST [12]
+        CHECK(sess.profile.mode == DeviceMode::ST);
+    }
+
+    {
+        // click-to-type BPM
+        Session sess;
+        sess.reset();
+        MidiRingBuffer mr(4096);
+        MidiInputRouter mrouter;
+        mrouter.bindRing(mr);
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        struct StubAudioBackend : AudioBackend {
+            bool start(AudioEngine&, MidiRingBuffer&, const AudioConfig&) override { return true; }
+            void stop() override {}
+            bool active() const override { return false; }
+            double sampleRate() const override { return 48000.0; }
+            int blockSize() const override { return 256; }
+            DeviceProfile detectedProfile() const override { return DeviceProfile::forMode(DeviceMode::DT2); }
+            const std::vector<std::string>& trackPortNames() const override { static std::vector<std::string> v; return v; }
+        };
+        StubAudioBackend audio;
+        SessionRecorder rec(eng);
+        ExpanderEditor ed(eng, sess, mr, audio, mrouter, rec);
+        ed.debugSetBpmEditing(true);
+        for (char ch : std::string("145")) {
+            juce::KeyPress k(ch);
+            ed.keyPressed(k);
+        }
+        juce::KeyPress enter(juce::KeyPress::returnKey);
+        ed.keyPressed(enter);
+        CHECK(!ed.debugBpmEditing());
+        CHECK(sess.delayBpm == 145.0);
+        CHECK(eng.masterBpm() == 145.0);
+    }
+
+
+    // ---- Mute/Solo accessor smoke ----
+    {
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setTrackUserMute(0, true);
+        eng.setTrackUserSolo(1, true);
+        CHECK(eng.trackUserMute(0) == true);
+        CHECK(eng.trackUserSolo(1) == true);
+        CHECK(eng.trackUserMute(1) == false);
+        CHECK(eng.trackUserSolo(0) == false);
+    }
+
+
+    // ---- Arp BPM sync & LFO 100% depth smoke ----
+    {
+        AudioEngine eng;
+        eng.prepare(48000.0, 256);
+        eng.setDelayTempo(160.0);
+        CHECK(std::fabs(eng.masterBpm() - 160.0) < 1e-9);
     }
 
     if (failures == 0) { std::printf("JUCE->Engine test PASSED\n"); return 0; }

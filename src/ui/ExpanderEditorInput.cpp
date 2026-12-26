@@ -21,11 +21,11 @@ namespace expander {
 
 void ExpanderEditor::handleHit(int action, int arg) {
     switch (action) {
-        case H_CH: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); lastFlwChannel_ = -1; break;
+        case H_CH: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); lastFlwChannel_ = -1; syncSeqOctaveForTrack(selectedChannel_); break;
         case H_RX: midiRx_ = (midiRx_ + 1) % 17; engine_.setMidiRx(midiRx_); break;  // 0..16
         case H_TAB: perfMode_ = false; tab_ = arg; engine_.setActiveTab(uiTabToEngineTab(tab_)); break;
         case H_TRACK: selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); break;
-        case H_TRACKSELECT: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); break;
+        case H_TRACKSELECT: selectedChannel_ = arg; selectedTrack_ = arg; engine_.setFocusTrack(selectedTrack_); tracksFocus_ = arg; tab_ = 1; engine_.setActiveTab(0); syncSeqOctaveForTrack(selectedChannel_); break;
         case H_MODULE: {
             auto ids = moduleIds();
             if (ids.empty()) break;
@@ -383,12 +383,257 @@ void ExpanderEditor::handleHit(int action, int arg) {
             session_.vizIntervalSec = viz_.cycleIntervalSec();
             break;
         }
+        case H_SEQ_TRK: selectedChannel_ = (selectedChannel_ + 1) % std::max(1, session_.profile.activeChannels); selectedTrack_ = selectedChannel_; engine_.setFocusTrack(selectedTrack_); syncSeqOctaveForTrack(selectedChannel_); repaint(); break;
+        case H_SEQ_PAGE: seqPage_ = std::clamp(arg, 0, 3); repaint(); break;
+        case H_SEQ_LEN: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            int ns = pat.numSteps;
+            if (ns == 16) ns = 32; else if (ns == 32) ns = 48; else if (ns == 48) ns = 64; else ns = 16;
+            pat.numSteps = ns;
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); break;
+        }
+        case H_SEQ_OCT_UP: if (seqOctave_ < 9) ++seqOctave_; seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_; repaint(); break;
+        case H_SEQ_OCT_DN: if (seqOctave_ > 0) --seqOctave_; seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_; repaint(); break;
+        case H_SEQ_PLAY: engine_.setSequencerPlaying(!engine_.isSequencerPlaying()); repaint(); break;
+        case H_SEQ_CLEAR: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            pat.clear();
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1;
+            repaint(); break;
+        }
+        case H_SEQ_DUPL: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            std::vector<SeqNote> toAdd;
+            for (const auto& n : pat.notes) if (n.active && n.step < 16) { SeqNote m = n; m.step = static_cast<uint8_t>(n.step + 16); toAdd.push_back(m); }
+            for (const auto& m : toAdd) pat.addNote(m.step, m.note, m.length, m.velocity);
+            if (pat.numSteps < 32) pat.numSteps = 32;
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); break;
+        }
+        case H_SEQ_KEY: {
+            if (seqAuditionPitch_ >= 0) engine_.auditionNote(selectedChannel_, seqAuditionPitch_, 0, false);
+            engine_.auditionNote(selectedChannel_, arg, 100, true);
+            seqAuditionPitch_ = arg;
+            seqAuditionTicks_ = 12;
+            seqCursorPitch_ = arg;
+            repaint(); break;
+        }
+        case H_SEQ_CELL: {
+            int step = (arg >> 8) & 0xFF;
+            int pitch = arg & 0xFF;
+            seqCursorStep_ = step;
+            seqCursorPitch_ = pitch;
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            bool exists = false;
+            int foundIdx = -1;
+            int foundStep = step;
+            for (int i = 0; i < kMaxSeqNotes; ++i) {
+                auto& n = pat.notes[static_cast<size_t>(i)];
+                if (n.active && n.note == pitch && step >= n.step && step < n.step + n.length) { exists = true; foundIdx = i; foundStep = n.step; break; }
+            }
+            if (exists) {
+                if (seqSelectedStep_ != foundStep || seqSelectedPitch_ != pitch) {
+                    seqSelectedStep_ = foundStep;
+                    seqSelectedPitch_ = pitch;
+                    seqSelectedNoteIdx_ = foundIdx;
+                } else {
+                    pat.removeNote(static_cast<uint8_t>(foundStep), static_cast<uint8_t>(pitch));
+                    seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1;
+                }
+            } else {
+                pat.addNote(static_cast<uint8_t>(step), static_cast<uint8_t>(pitch), seqDefaultLen_, seqDefaultVel_, seqDefaultAcc_, seqDefaultSld_);
+                seqSelectedStep_ = step; seqSelectedPitch_ = pitch;
+                seqSelectedNoteIdx_ = -1;
+                for (int i = 0; i < kMaxSeqNotes; ++i) if (pat.notes[static_cast<size_t>(i)].active && pat.notes[static_cast<size_t>(i)].step == step && pat.notes[static_cast<size_t>(i)].note == pitch) { seqSelectedNoteIdx_ = i; break; }
+                if (seqAuditionPitch_ >= 0) engine_.auditionNote(selectedChannel_, seqAuditionPitch_, 0, false);
+                engine_.auditionNote(selectedChannel_, pitch, 100, true);
+                seqAuditionPitch_ = pitch;
+                seqAuditionTicks_ = 6;
+            }
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); break;
+        }
+        case H_SEQ_LEN_INC: {
+            if (seqSelectedNoteIdx_ >= 0) {
+                auto& pat = engine_.trackPattern(selectedChannel_);
+                if (seqSelectedNoteIdx_ < kMaxSeqNotes && pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].active) {
+                    int l = pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].length;
+                    int curStep = pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].step;
+                    int maxL = std::min(64, pat.numSteps - curStep);
+                    // do not pass next active note on same pitch
+                    for (const auto& n : pat.notes) {
+                        if (n.active && n.note == pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].note && n.step > curStep && curStep + l + 1 > n.step) {
+                            maxL = std::min(maxL, n.step - curStep);
+                        }
+                    }
+                    if (l < maxL) ++l;
+                    if (l > maxL) l = maxL;
+                    if (l < 1) l = 1;
+                    pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].length = static_cast<uint8_t>(l);
+                    session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                    engine_.setTrackPattern(selectedChannel_, pat);
+                }
+            }
+            repaint(); break;
+        }
+        case H_SEQ_LEN_DEC: {
+            if (seqSelectedNoteIdx_ >= 0) {
+                auto& pat = engine_.trackPattern(selectedChannel_);
+                if (seqSelectedNoteIdx_ < kMaxSeqNotes && pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].active) {
+                    int l = pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].length;
+                    if (l > 1) --l;
+                    pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].length = static_cast<uint8_t>(l);
+                    session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                    engine_.setTrackPattern(selectedChannel_, pat);
+                }
+            }
+            repaint(); break;
+        }
+        case H_SEQ_VEL_INC: {
+            if (seqSelectedNoteIdx_ >= 0) {
+                auto& pat = engine_.trackPattern(selectedChannel_);
+                if (seqSelectedNoteIdx_ < kMaxSeqNotes && pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].active) {
+                    int v = pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].velocity;
+                    v = std::min(127, v + 10);
+                    pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].velocity = static_cast<uint8_t>(v);
+                    session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                    engine_.setTrackPattern(selectedChannel_, pat);
+                }
+            }
+            repaint(); break;
+        }
+        case H_SEQ_VEL_DEC: {
+            if (seqSelectedNoteIdx_ >= 0) {
+                auto& pat = engine_.trackPattern(selectedChannel_);
+                if (seqSelectedNoteIdx_ < kMaxSeqNotes && pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].active) {
+                    int v = pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].velocity;
+                    v = std::max(1, v - 10);
+                    pat.notes[static_cast<size_t>(seqSelectedNoteIdx_)].velocity = static_cast<uint8_t>(v);
+                    session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                    engine_.setTrackPattern(selectedChannel_, pat);
+                }
+            }
+            repaint(); break;
+        }
+        case H_SEQ_DEL_NOTE: {
+            if (seqSelectedStep_ >= 0 && seqSelectedPitch_ >= 0) {
+                auto& pat = engine_.trackPattern(selectedChannel_);
+                pat.removeNote(static_cast<uint8_t>(seqSelectedStep_), static_cast<uint8_t>(seqSelectedPitch_));
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                engine_.setTrackPattern(selectedChannel_, pat);
+            }
+            seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1;
+            repaint(); break;
+        }
+        case H_SEQ_NOTE_ACC: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            if (seqSelectedStep_ >= 0 && seqSelectedPitch_ >= 0) {
+                for (auto& n : pat.notes) {
+                    if (n.active && n.step == seqSelectedStep_ && n.note == seqSelectedPitch_) {
+                        n.accent = !n.accent;
+                        n.velocity = n.accent ? 115 : 85;
+                        break;
+                    }
+                }
+            } else {
+                seqDefaultAcc_ = !seqDefaultAcc_;
+            }
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); break;
+        }
+        case H_SEQ_NOTE_SLD: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            if (seqSelectedStep_ >= 0 && seqSelectedPitch_ >= 0) {
+                for (auto& n : pat.notes) {
+                    if (n.active && n.step == seqSelectedStep_ && n.note == seqSelectedPitch_) {
+                        n.slide = !n.slide;
+                        break;
+                    }
+                }
+            } else {
+                seqDefaultSld_ = !seqDefaultSld_;
+            }
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); break;
+        }
+        case H_SEQ_PAT_OCT_DN: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            bool ok = true;
+            for (const auto& n : pat.notes) if (n.active) { if (n.note < 12) { ok = false; break; } }
+            if (ok) {
+                for (auto& n : pat.notes) if (n.active) n.note = static_cast<uint8_t>(n.note - 12);
+                if (seqOctave_ > 0) --seqOctave_;
+                seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_;
+                if (seqCursorPitch_ >= 12) seqCursorPitch_ -= 12;
+                if (seqSelectedPitch_ >= 12) seqSelectedPitch_ -= 12;
+                // auto-frame octave based on lowest active note
+                int minPitch = 127;
+                bool any = false;
+                for (const auto& n : pat.notes) if (n.active) { any = true; if (n.note < minPitch) minPitch = n.note; }
+                if (any) seqOctave_ = std::clamp(minPitch / 12, 0, 9);
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                engine_.setTrackPattern(selectedChannel_, pat);
+                if (engine_.isSequencerPlaying()) engine_.requestSequencerFlush(selectedChannel_); // setPattern already flushes if needed
+            }
+            repaint(); break;
+        }
+        case H_SEQ_PAT_OCT_UP: {
+            auto& pat = engine_.trackPattern(selectedChannel_);
+            bool ok = true;
+            for (const auto& n : pat.notes) if (n.active) { if (n.note > 115) { ok = false; break; } }
+            if (ok) {
+                for (auto& n : pat.notes) if (n.active) n.note = static_cast<uint8_t>(n.note + 12);
+                if (seqOctave_ < 9) ++seqOctave_;
+                seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_;
+                if (seqCursorPitch_ <= 115) seqCursorPitch_ += 12;
+                if (seqSelectedPitch_ >= 0 && seqSelectedPitch_ <= 115) seqSelectedPitch_ += 12;
+                int minPitch = 127;
+                bool any = false;
+                for (const auto& n : pat.notes) if (n.active) { any = true; if (n.note < minPitch) minPitch = n.note; }
+                if (any) seqOctave_ = std::clamp(minPitch / 12, 0, 9);
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+                engine_.setTrackPattern(selectedChannel_, pat);
+            }
+            repaint(); break;
+        }
+        case H_TRK_MUTE: session_.trackUserMute[arg] = !session_.trackUserMute[arg]; engine_.setTrackUserMute(arg, session_.trackUserMute[arg]); repaint(); break;
+        case H_TRK_SOLO: session_.trackUserSolo[arg] = !session_.trackUserSolo[arg]; engine_.setTrackUserSolo(arg, session_.trackUserSolo[arg]); repaint(); break;
         default: break;
     }
     repaint();
 }
 
 bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
+    if (bpmEditing_) {
+        const int kc = key.getKeyCode();
+        if (kc == juce::KeyPress::escapeKey) { bpmEditing_ = false; repaint(); return true; }
+        if (kc == juce::KeyPress::returnKey) {
+            if (!bpmInput_.isEmpty()) {
+                double b = std::clamp(bpmInput_.getDoubleValue(), 20.0, 400.0);
+                session_.delayBpm = b;
+                engine_.setDelayTempo(b);
+            }
+            bpmEditing_ = false; repaint(); return true;
+        }
+        if (kc == juce::KeyPress::backspaceKey) { bpmInput_ = bpmInput_.dropLastCharacters(1); repaint(); return true; }
+        if (kc >= '0' && kc <= '9') {
+            if (bpmInput_.length() < 5) bpmInput_ += juce::String::charToString(static_cast<char>(kc));
+            repaint(); return true;
+        }
+        if (kc == '.' && !bpmInput_.contains(".")) {
+            if (bpmInput_.length() < 5) bpmInput_ += ".";
+            repaint(); return true;
+        }
+        return true;
+    }
     if (palModal_ && editingHexTarget_ != 0) {
         const int kc = key.getKeyCode();
         if (kc == juce::KeyPress::escapeKey) { editingHexTarget_ = 0; repaint(); return true; }
@@ -703,14 +948,110 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         focusLevel_ = 0;
         engine_.setActiveTab(uiTabToEngineTab(t));
     };
-    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 5) % 5); };
+    auto cycleTab = [this, setTab](int d) { setTab((tab_ + d + 6) % 6); };
 
     if (kc == juce::KeyPress::F1Key) { perfMode_ = false; setTab(0); repaint(); return true; }
     if (kc == juce::KeyPress::F2Key) { perfMode_ = false; setTab(1); repaint(); return true; }
     if (kc == juce::KeyPress::F3Key) { perfMode_ = false; setTab(2); repaint(); return true; }
     if (kc == juce::KeyPress::F4Key) { perfMode_ = false; setTab(3); repaint(); return true; }
     if (kc == juce::KeyPress::F5Key) { perfMode_ = false; setTab(4); repaint(); return true; }
-    if (kc == juce::KeyPress::F6Key) { perfMode_ = !perfMode_; repaint(); return true; }
+    if (kc == juce::KeyPress::F6Key) { perfMode_ = false; setTab(5); syncSeqOctaveForTrack(selectedChannel_); repaint(); return true; }
+    if (kc == juce::KeyPress::F7Key) { perfMode_ = !perfMode_; repaint(); return true; }
+
+    if (tab_ == 5 && !perfMode_ && !optModal_ && !palModal_ && !choicePopup_.open && !projectBrowser_ && !presetBrowser_ && !vizModal_ && !ioModal_ && !mapModal_ && !strataUserModal_) {
+        if (kc == ' ') { engine_.setSequencerPlaying(!engine_.isSequencerPlaying()); repaint(); return true; }
+        if (kc == 'a' || kc == 'A') { handleHit(H_SEQ_NOTE_ACC, 0); return true; }
+        if (kc == 's' || kc == 'S') { handleHit(H_SEQ_NOTE_SLD, 0); return true; }
+        if (kc == '[') { selectedChannel_ = (selectedChannel_ + session_.profile.activeChannels - 1) % std::max(1, session_.profile.activeChannels); selectedTrack_ = selectedChannel_; engine_.setFocusTrack(selectedTrack_); syncSeqOctaveForTrack(selectedChannel_); repaint(); return true; }
+        if (kc == ']') { selectedChannel_ = (selectedChannel_ + 1) % std::max(1, session_.profile.activeChannels); selectedTrack_ = selectedChannel_; engine_.setFocusTrack(selectedTrack_); syncSeqOctaveForTrack(selectedChannel_); repaint(); return true; }
+        auto& pat = engine_.trackPattern(selectedChannel_);
+        if (kc == juce::KeyPress::leftKey) {
+            if (seqCursorStep_ > 0) --seqCursorStep_; else seqCursorStep_ = 0;
+            seqPage_ = seqCursorStep_ / 16;
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::rightKey) {
+            if (seqCursorStep_ < pat.numSteps - 1) ++seqCursorStep_;
+            seqPage_ = seqCursorStep_ / 16;
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey) {
+            auto& pat2 = engine_.trackPattern(selectedChannel_);
+            int step = seqCursorStep_;
+            int pitch = seqCursorPitch_;
+            bool exists = false; int foundStep = step;
+            for (const auto& n : pat2.notes) if (n.active && n.note == pitch && step >= n.step && step < n.step + n.length) { exists = true; foundStep = n.step; break; }
+            if (exists) {
+                pat2.removeNote(static_cast<uint8_t>(foundStep), static_cast<uint8_t>(pitch));
+                if (seqSelectedStep_ == foundStep && seqSelectedPitch_ == pitch) { seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1; }
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat2;
+                engine_.setTrackPattern(selectedChannel_, pat2);
+            }
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::upKey) {
+            if (seqCursorPitch_ < 127) ++seqCursorPitch_;
+            while (seqCursorPitch_ > seqOctave_ * 12 + 12 && seqOctave_ < 9) ++seqOctave_;
+            seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_;
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::downKey) {
+            if (seqCursorPitch_ > 0) --seqCursorPitch_;
+            while (seqCursorPitch_ < seqOctave_ * 12 && seqOctave_ > 0) --seqOctave_;
+            seqOctavePerTrack_[static_cast<size_t>(selectedChannel_)] = seqOctave_;
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::returnKey) {
+            int step = seqCursorStep_;
+            int pitch = seqCursorPitch_;
+            seqCursorStep_ = step; seqCursorPitch_ = pitch;
+            // toggle
+            bool exists = false; int foundIdx = -1; int foundStep = step;
+            for (int i = 0; i < kMaxSeqNotes; ++i) {
+                auto& n = pat.notes[static_cast<size_t>(i)];
+                if (n.active && n.note == pitch && step >= n.step && step < n.step + n.length) { exists = true; foundIdx = i; foundStep = n.step; break; }
+            }
+            if (exists) {
+                if (seqSelectedStep_ != foundStep || seqSelectedPitch_ != pitch) {
+                    seqSelectedStep_ = foundStep; seqSelectedPitch_ = pitch; seqSelectedNoteIdx_ = foundIdx;
+                } else {
+                    pat.removeNote(static_cast<uint8_t>(foundStep), static_cast<uint8_t>(pitch));
+                    seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1;
+                }
+            } else {
+                pat.addNote(static_cast<uint8_t>(step), static_cast<uint8_t>(pitch), seqDefaultLen_, seqDefaultVel_, seqDefaultAcc_, seqDefaultSld_);
+                seqSelectedStep_ = step; seqSelectedPitch_ = pitch;
+                seqSelectedNoteIdx_ = -1;
+                for (int i = 0; i < kMaxSeqNotes; ++i) if (pat.notes[static_cast<size_t>(i)].active && pat.notes[static_cast<size_t>(i)].step == step && pat.notes[static_cast<size_t>(i)].note == pitch) { seqSelectedNoteIdx_ = i; break; }
+                if (seqAuditionPitch_ >= 0) engine_.auditionNote(selectedChannel_, seqAuditionPitch_, 0, false);
+                engine_.auditionNote(selectedChannel_, pitch, 100, true);
+                seqAuditionPitch_ = pitch;
+                seqAuditionTicks_ = 6;
+            }
+            session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat;
+            engine_.setTrackPattern(selectedChannel_, pat);
+            repaint(); return true;
+        }
+        if (kc == juce::KeyPress::backspaceKey || kc == juce::KeyPress::deleteKey) {
+            auto& pat2 = engine_.trackPattern(selectedChannel_);
+            int step = seqCursorStep_;
+            int pitch = seqCursorPitch_;
+            bool exists = false;
+            for (const auto& n : pat2.notes) if (n.active && n.step == step && n.note == pitch) { exists = true; break; }
+            if (exists) {
+                pat2.removeNote(static_cast<uint8_t>(step), static_cast<uint8_t>(pitch));
+                if (seqSelectedStep_ == step && seqSelectedPitch_ == pitch) { seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1; }
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat2;
+                engine_.setTrackPattern(selectedChannel_, pat2);
+            } else if (seqSelectedStep_ >= 0 && seqSelectedPitch_ >= 0) {
+                pat2.removeNote(static_cast<uint8_t>(seqSelectedStep_), static_cast<uint8_t>(seqSelectedPitch_));
+                session_.channelPatterns[static_cast<size_t>(selectedChannel_)] = pat2;
+                engine_.setTrackPattern(selectedChannel_, pat2);
+                seqSelectedStep_ = -1; seqSelectedPitch_ = -1; seqSelectedNoteIdx_ = -1;
+            }
+            repaint(); return true;
+        }
+    }
     if (kc == 'q' || kc == 'Q') { cycleTab(-1); repaint(); return true; }
     if (kc == 'e' || kc == 'E') { cycleTab(1); repaint(); return true; }
     if (kc == juce::KeyPress::tabKey) { cycleTab(key.getModifiers().isShiftDown() ? -1 : 1); repaint(); return true; }
@@ -763,10 +1104,9 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
         int cols, rows; gridDims(cols, rows);
         if (up && gridRow_ == 0) { focusLevel_ = 0; repaint(); return true; }
         if (left) {
-            if (gridCol_ == 0 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
+            if (gridCol_ == 0 && ((tab_ == 1 && page_ != 2) || tab_ == 3)) {
                 if (tab_ == 1) cyclePage(-1);
                 else if (tab_ == 3) { lfoPage_ = (lfoPage_ + 2) % 3; engine_.setActiveLfoPage(lfoPage_); }
-                else if (tab_ == 5) masterPage_ ^= 1;
                 int c2, r2; gridDims(c2, r2);
                 gridCol_ = c2 - 1;
                 if (gridRow_ >= r2) gridRow_ = r2 - 1;
@@ -774,10 +1114,9 @@ bool ExpanderEditor::keyPressed(const juce::KeyPress& key) {
                 gridCol_ = (gridCol_ + cols - 1) % cols;
             }
         } else if (right) {
-            if (gridCol_ == cols - 1 && ((tab_ == 1 && page_ != 2) || tab_ == 3 || tab_ == 5)) {
+            if (gridCol_ == cols - 1 && ((tab_ == 1 && page_ != 2) || tab_ == 3)) {
                 if (tab_ == 1) cyclePage(1);
                 else if (tab_ == 3) { lfoPage_ = (lfoPage_ + 1) % 3; engine_.setActiveLfoPage(lfoPage_); }
-                else if (tab_ == 5) masterPage_ ^= 1;
                 gridCol_ = 0;
                 int c2, r2; gridDims(c2, r2);
                 if (gridRow_ >= r2) gridRow_ = r2 - 1;
@@ -1185,7 +1524,6 @@ void ExpanderEditor::focusedSlot(int& outKind, int& outAbsSlot) const {
     if (tab_ == 2) { outKind = 1; outAbsSlot = gridRow_ * 4 + gridCol_; return; }
     if (tab_ == 3) { outKind = 4; outAbsSlot = lfoPage_ * 8 + gridRow_ * 4 + gridCol_; return; }
     if (tab_ == 4) { outKind = 2; outAbsSlot = gridRow_ * 4 + gridCol_; return; }
-    if (tab_ == 5) { outKind = 3; outAbsSlot = masterPage_ * 8 + gridRow_ * 4 + gridCol_; return; }
     outKind = 0; outAbsSlot = 0;
 }
 
@@ -1378,6 +1716,19 @@ void ExpanderEditor::handleMouseDown(int x, int y) {
                 repaint();
                 return;
             }
+            if (h.action == H_BPM) {
+                dragKind_ = 7; dragParam_ = 0; dragStartY_ = y; dragLastY_ = y;
+                dragVal_ = static_cast<float>(session_.delayBpm); dragMoved_ = false;
+                repaint(); return;
+            }
+            if (h.action == H_DEVICE) {
+                if (tryOpenChoicePopup(10, -1, h.x, h.y, h.w, h.h)) return;
+            }
+            if (h.action == H_BPM) {
+                dragKind_ = 7; dragParam_ = 0; dragStartY_ = y; dragLastY_ = y;
+                dragVal_ = static_cast<float>(session_.delayBpm); dragMoved_ = false;
+                repaint(); return;
+            }
             handleHit(h.action, h.arg);
             return;
         }
@@ -1421,6 +1772,14 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
     }
     const bool modalOpen = palModal_ || optModal_ || vizModal_ || mapModal_ || ioModal_ || presetBrowser_ || help_ || choicePopup_.open || strataUserModal_ || projectBrowser_ || perfSetBrowser_ || perfHelpModal_;
     if (modalOpen) return;
+    if (dragKind_ == 7) {
+        if (std::abs(x - dragStartX_) > 2 || std::abs(y - dragStartY_) > 2) dragMoved_ = true;
+        double newBpm = std::clamp(static_cast<double>(dragVal_) + (dragStartY_ - y) * 0.5, 20.0, 400.0);
+        session_.delayBpm = newBpm;
+        engine_.setDelayTempo(newBpm);
+        repaint();
+        return;
+    }
     if (dragParam_ < 0) return;
     if (std::abs(x - dragStartX_) > 2 || std::abs(y - dragStartY_) > 2) dragMoved_ = true;
     float sens = e.mods.isShiftDown() ? 480.0f : 140.0f;
@@ -1433,6 +1792,9 @@ void ExpanderEditor::mouseDrag(const juce::MouseEvent& e) {
 
 void ExpanderEditor::mouseUp(const juce::MouseEvent& e) {
     (void)e;
+    if (dragKind_ == 7 && !dragMoved_ && !g_midiClock.isActiveNow()) {
+        bpmEditing_ = true; bpmInput_.clear(); repaint();
+    }
     if (!dragMoved_ && dragParam_ >= 0) {
         const int N = discreteChoiceCount(dragKind_, dragParam_);
         if (N > 0 && N <= 4) {
@@ -1454,6 +1816,7 @@ void ExpanderEditor::mouseDoubleClick(const juce::MouseEvent& e) {
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_BPM) { session_.delayBpm = 120.0; engine_.setDelayTempo(120.0); dragKind_ = 0; dragParam_ = -1; bpmEditing_ = false; repaint(); return; }
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
                 const int kind = (h.action == H_PARAM) ? 1
                                : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6
@@ -1485,6 +1848,13 @@ void ExpanderEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::Mouse
     for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         const Hit& h = *it;
         if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) {
+            if (h.action == H_BPM) {
+                int delta = wheel.deltaY > 0 ? 1 : -1;
+                if (e.mods.isShiftDown()) delta *= 5;
+                session_.delayBpm = std::clamp(session_.delayBpm + delta, 20.0, 400.0);
+                engine_.setDelayTempo(session_.delayBpm);
+                repaint(); return;
+            }
             if (h.action == H_PARAM || h.action == H_FX || h.action == H_MASTER || h.action == H_LFO || h.action == H_CFG) {
                 const int kind = (h.action == H_PARAM) ? 1
                                : (h.action == H_FX && tab_ == 4 && fxPage_ == 1) ? 6

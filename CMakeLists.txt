@@ -41,6 +41,7 @@ file(GLOB ROSIC_SOURCES "${EXPANDER_SIMPLE303_DIR}/*.cpp")
 
 add_library(expander_core STATIC
     src/core/Arpeggiator.cpp
+    src/core/PatternSequencer.cpp
     src/core/ModLfo.cpp
     src/core/Channel.cpp
     src/core/ModuleRegistry.cpp
@@ -179,6 +180,7 @@ target_sources(Expander PRIVATE
     src/ui/ExpanderEditorDraw.cpp
     src/ui/ExpanderEditorModals.cpp
     src/ui/ExpanderEditorPerf.cpp
+    src/ui/ExpanderEditorSeq.cpp
     src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp
@@ -325,6 +327,7 @@ target_sources(expander_juce_test PRIVATE
     src/ui/ExpanderEditorDraw.cpp
     src/ui/ExpanderEditorModals.cpp
     src/ui/ExpanderEditorPerf.cpp
+    src/ui/ExpanderEditorSeq.cpp
     src/ui/ExpanderEditorInput.cpp
     src/ui/PixelVisualizer.cpp
     src/ui/viz/RegisterViz.cpp

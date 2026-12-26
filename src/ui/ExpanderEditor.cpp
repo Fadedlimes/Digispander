@@ -197,6 +197,13 @@ void ExpanderEditor::timerCallback() {
             engine_.auditionNote(selectedChannel_, 60, 0, false);
         repaint();
     }
+    if (seqAuditionTicks_ > 0) {
+        --seqAuditionTicks_;
+        if (seqAuditionTicks_ == 0 && seqAuditionPitch_ >= 0) {
+            engine_.auditionNote(selectedChannel_, seqAuditionPitch_, 0, false);
+            seqAuditionPitch_ = -1;
+        }
+    }
     const uint32_t lseq = engine_.lfoCcSeq();
     if (lseq != lastLfoCcSeq_) { lastLfoCcSeq_ = lseq; const int s = engine_.lfoCcSlot(); const int ch = engine_.lfoCcChannel(); if (ch == selectedChannel_ && s >= 0 && s < 24) ccFlashLfo_[s] = 1.0f; if (!modalOpen && tab_ == 3 && ch == selectedChannel_ && s >= 0 && s < 24) { lfoPage_ = s / 8; engine_.setActiveLfoPage(lfoPage_); } }
     {
@@ -287,6 +294,12 @@ void ExpanderEditor::timerCallback() {
         }
     }
     stepPerformanceClock();
+    if (tab_ == 5 && engine_.isSequencerPlaying()) repaint();
+    if (tab_ == 1 && !perfMode_) {
+        bool anyLfo = false;
+        for (int li = 0; li < 3; ++li) if (std::fabs(engine_.lfoDepth(selectedChannel_, li)) > 0.001f) anyLfo = true;
+        if (anyLfo) repaint();
+    }
     if (perfRunning_ || !perfQueue_.empty()) repaint();
     repaint();
 }

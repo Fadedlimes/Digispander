@@ -49,6 +49,9 @@ void applySessionToEngine(AudioEngine& engine, const Session& session) {
         engine.setChannelPan(c, session.channelPan[static_cast<size_t>(c)]);
         engine.setChannelSendDelay(c, session.channelSendDelay[static_cast<size_t>(c)]);
         engine.setChannelSendReverb(c, session.channelSendReverb[static_cast<size_t>(c)]);
+        engine.setTrackPattern(c, session.channelPatterns[static_cast<size_t>(c)]);
+        engine.setTrackUserMute(c, session.trackUserMute[static_cast<size_t>(c)]);
+        engine.setTrackUserSolo(c, session.trackUserSolo[static_cast<size_t>(c)]);
     }
 
     for (int t = 0; t < kNumTracks; ++t) {

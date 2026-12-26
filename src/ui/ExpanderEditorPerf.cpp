@@ -419,6 +419,7 @@ void ExpanderEditor::drawPerformanceView() {
     char buf[64];
     std::snprintf(buf, sizeof(buf), "CLK %.0f  B%d.%d", session_.delayBpm, bar, beat);
     text(282, ty + 3, buf);
+    addHit(282, ty - 1, 56, 12, H_BPM, 0);
 
     const int pw = 112, ph = 48;
     for (int i = 0; i < 16; ++i) {

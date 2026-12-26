@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "DeviceProfile.h"
+#include "TrackSequence.h"
 
 namespace expander {
 
@@ -23,6 +24,9 @@ struct Session {
     std::array<double, kNumChannels> channelPan{};
     std::array<double, kNumChannels> channelSendDelay{};
     std::array<double, kNumChannels> channelSendReverb{};
+    std::array<bool, kNumChannels> trackUserMute{};
+    std::array<bool, kNumChannels> trackUserSolo{};
+    std::array<TrackPattern, kNumChannels> channelPatterns{};
 
     std::array<double, kNumTracks> trackGain{};
     std::array<double, kNumTracks> trackPan{};

@@ -30,8 +30,7 @@ void JuceAudioIO::setOutputDevice(const std::string& name) {
 bool JuceAudioIO::start(AudioEngine& engine, MidiRingBuffer& midi, const AudioConfig& cfg) {
     engine_ = &engine;
     midi_ = &midi;
-    detected_ = (cfg.forcedMode == DeviceMode::DT1) ? DeviceProfile::forMode(DeviceMode::DT1)
-                                                    : DeviceProfile::forMode(DeviceMode::DT2);
+    detected_ = DeviceProfile::forMode(cfg.forcedMode);
 
     deviceManager_.initialise(2, 2, nullptr, true,
                               selectedDevice_.empty() ? juce::String() : juce::String(selectedDevice_),

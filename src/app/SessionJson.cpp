@@ -168,6 +168,38 @@ juce::var SessionJson::toVar(const Session& s) {
     obj->setProperty("deviceMode", static_cast<int>(s.profile.mode));
     obj->setProperty("currentProjectName", juce::String(s.currentProjectName));
     obj->setProperty("activePerfSetName", juce::String(s.activePerfSetName));
+    {
+        juce::Array<juce::var> mutes, solos;
+        for (int t = 0; t < kNumChannels; ++t) {
+            mutes.add(s.trackUserMute[static_cast<size_t>(t)]);
+            solos.add(s.trackUserSolo[static_cast<size_t>(t)]);
+        }
+        obj->setProperty("trackUserMute", juce::var(mutes));
+        obj->setProperty("trackUserSolo", juce::var(solos));
+    }
+    {
+        juce::Array<juce::var> cps;
+        for (int t = 0; t < kNumChannels; ++t) {
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty("numSteps", s.channelPatterns[static_cast<size_t>(t)].numSteps);
+            juce::Array<juce::var> notes;
+            for (int i = 0; i < kMaxSeqNotes; ++i) {
+                const auto& sn = s.channelPatterns[static_cast<size_t>(t)].notes[static_cast<size_t>(i)];
+                if (!sn.active) continue;
+                juce::DynamicObject::Ptr n = new juce::DynamicObject();
+                n->setProperty("step", (int)sn.step);
+                n->setProperty("note", (int)sn.note);
+                n->setProperty("len", (int)sn.length);
+                n->setProperty("vel", (int)sn.velocity);
+                n->setProperty("acc", sn.accent);
+                n->setProperty("sld", sn.slide);
+                notes.add(juce::var(n.get()));
+            }
+            o->setProperty("notes", juce::var(notes));
+            cps.add(juce::var(o.get()));
+        }
+        obj->setProperty("channelPatterns", juce::var(cps));
+    }
     return juce::var(obj.get());
 }
 
@@ -404,6 +436,52 @@ Session SessionJson::fromVar(const juce::var& v) {
                 s.channelParam[static_cast<size_t>(c)][static_cast<size_t>(i)] =
                     valueToNorm(mod->params()[i], mod->params()[i].def);
             s.channelParam[static_cast<size_t>(c)][7] = keepVol;  // legacy VOL (slot 15) -> new VOL (slot 7)
+        }
+    }
+    if (obj->hasProperty("trackUserMute")) {
+        const auto* arr = obj->getProperty("trackUserMute").getArray();
+        if (arr) for (int t = 0; t < kNumChannels && t < arr->size(); ++t) s.trackUserMute[static_cast<size_t>(t)] = (bool)(*arr)[static_cast<size_t>(t)];
+    }
+    if (obj->hasProperty("trackUserSolo")) {
+        const auto* arr = obj->getProperty("trackUserSolo").getArray();
+        if (arr) for (int t = 0; t < kNumChannels && t < arr->size(); ++t) s.trackUserSolo[static_cast<size_t>(t)] = (bool)(*arr)[static_cast<size_t>(t)];
+    }
+    if (obj->hasProperty("channelPatterns")) {
+        const auto* arr = obj->getProperty("channelPatterns").getArray();
+        if (arr != nullptr) {
+            for (int t = 0; t < kNumChannels && t < arr->size(); ++t) {
+                s.channelPatterns[static_cast<size_t>(t)].clear();
+                auto* o = (*arr)[static_cast<size_t>(t)].getDynamicObject();
+                if (o == nullptr) continue;
+                int ns = 16;
+                if (o->hasProperty("numSteps")) ns = (int)o->getProperty("numSteps");
+                if (ns < 1 || ns > kMaxPatternSteps) ns = kDefaultPatternSteps;
+                s.channelPatterns[static_cast<size_t>(t)].numSteps = ns;
+                const juce::Array<juce::var>* nArr = nullptr;
+                if (o->hasProperty("notes")) nArr = o->getProperty("notes").getArray();
+                if (nArr != nullptr) {
+                    for (int i = 0; i < nArr->size(); ++i) {
+                        auto* no = (*nArr)[static_cast<size_t>(i)].getDynamicObject();
+                        if (no == nullptr) continue;
+                        int step = 0, note = 60, len = 1, vel = 100;
+                        if (no->hasProperty("step")) step = (int)no->getProperty("step");
+                        if (no->hasProperty("note")) note = (int)no->getProperty("note");
+                        if (no->hasProperty("len")) len = (int)no->getProperty("len");
+                        if (no->hasProperty("vel")) vel = (int)no->getProperty("vel");
+                        if (step < 0 || step >= kMaxPatternSteps) continue;
+                        if (note < 0 || note > 127) continue;
+                        if (len < 1) continue;
+                        if (vel < 1) vel = 1;
+                        if (vel > 127) vel = 127;
+                        bool acc = false, sld = false;
+                        if (no->hasProperty("acc")) acc = (bool)no->getProperty("acc");
+                        if (no->hasProperty("sld")) sld = (bool)no->getProperty("sld");
+                        s.channelPatterns[static_cast<size_t>(t)].addNote(
+                            static_cast<uint8_t>(step), static_cast<uint8_t>(note),
+                            static_cast<uint8_t>(len), static_cast<uint8_t>(vel), acc, sld);
+                    }
+                }
+            }
         }
     }
     return s;

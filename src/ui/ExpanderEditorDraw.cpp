@@ -555,10 +555,10 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                  (engine_.lfoCcLock() ? " LK" : ""));
     addHit(388, 0, 88, 16, H_OPT, -1);
 
-    const char* tabs[5] = {"TRACKS", "SYNTH", "ARP", "LFO", "FX"};
-    const int txs[5] = {3, 60, 106, 146, 186};
-    const int tws[5] = {55, 44, 38, 38, 44};
-    for (int i = 0; i < 5; ++i) {
+    const char* tabs[6] = {"TRACKS", "SYNTH", "ARP", "LFO", "FX", "SEQ"};
+    const int txs[6] = {3, 53, 95, 127, 159, 191};
+    const int tws[6] = {48, 40, 30, 30, 30, 34};
+    for (int i = 0; i < 6; ++i) {
         if (i == tab_ && !perfMode_) rect(txs[i], 19, tws[i], 17);
         else hline(txs[i], 35, tws[i]);
         text(txs[i] + 3, 24, tabs[i]);
@@ -575,6 +575,13 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     hline(0, 37, kVW);
 
     const int bodyY = 40;
+    auto slotHasLfo = [&](int ch, int slot) -> bool {
+        for (int li = 0; li < 3; ++li) {
+            const int dest = engine_.lfoTargetDest(ch, li);
+            if ((dest == slot + 1 || dest == 17 + slot) && std::fabs(engine_.lfoDepth(ch, li)) > 0.001f) return true;
+        }
+        return false;
+    };
     auto lfoBadge = [&](int ch, int slot) -> juce::String {
         const bool dep = std::fabs(engine_.lfoDepth(ch, 0)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 1)) > 0.001f || std::fabs(engine_.lfoDepth(ch, 2)) > 0.001f;
         if (!dep) return juce::String();
@@ -589,6 +596,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     };
     if (perfMode_) {
         drawPerformanceView();
+    } else if (tab_ == 5) {
+        drawSequencerView();
     } else if (tab_ == 0) {
         const int cols = 4;
         const int tw = 114, th = 60, gx = 6, gy = bodyY;
@@ -605,9 +614,18 @@ void ExpanderEditor::paint(juce::Graphics& g) {
             text(x + 3, y + 27, "RX:" + juce::String(i + 1));
             const uint32_t nc = engine_.channelNoteCount(i);
             if (nc != lastChNote_[i]) { lastChNote_[i] = nc; chNoteFlash_[i] = 1.0f; }
-            if (chNoteFlash_[i] > 0.4f) text(x + 60, y + 3, "NOTE");
+            if (chNoteFlash_[i] > 0.4f) text(x + 48, y + 3, "NOTE");
             bar(x + 3, y + 42, tw - 6, 10, engine_.trackPeak(i));
             addHit(x, y, tw, th, H_TRACKSELECT, i);
+            {
+                const int mx = x + tw - 35, sx = x + tw - 18;
+                chamfer(mx, y + 3, 15, 11);
+                if (engine_.trackUserMute(i)) { for (int yy = y + 4; yy < y + 13; ++yy) hline(mx + 1, yy, 13); textInv(mx + 4, y + 4, "M"); } else text(mx + 4, y + 4, "M");
+                addHit(mx, y + 3, 15, 11, H_TRK_MUTE, i);
+                chamfer(sx, y + 3, 15, 11);
+                if (engine_.trackUserSolo(i)) { for (int yy = y + 4; yy < y + 13; ++yy) hline(sx + 1, yy, 13); textInv(sx + 4, y + 4, "S"); } else text(sx + 4, y + 4, "S");
+                addHit(sx, y + 3, 15, 11, H_TRK_SOLO, i);
+            }
         }
     } else if (tab_ == 1) {
         const int mSlot = (mod != nullptr) ? mod->machineChoiceParamIndex() : -1;
@@ -704,6 +722,17 @@ void ExpanderEditor::paint(juce::Graphics& g) {
                 drawChoiceLabel(x, y + 12, 108, 60, choiceLabel(*ps, v));
             else
                 drawWidget(ps ? ps->hint : WidgetHint::Dial, x, y + 12, 108, 60, v, idx);
+            if (mod != nullptr && slotHasLfo(selectedChannel_, idx)) {
+                const float mv = engine_.modulatedParamMirror(selectedChannel_, idx);
+                if (mv >= 0.0f && std::fabs(mv - v) > 0.003f) {
+                    const int bx0 = x + 2 + static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 104.0f);
+                    const int mx0 = x + 2 + static_cast<int>(std::clamp(mv, 0.0f, 1.0f) * 104.0f);
+                    vline(bx0, y + 72, 5);
+                    for (int yy = y + 73; yy <= y + 75; ++yy)
+                        hline(std::min(bx0, mx0), yy, std::max(1, std::abs(mx0 - bx0) + 1));
+                    vline(mx0, y + 72, 5);
+                }
+            }
             const juce::String ro = (md && idx >= 8) ? (juce::String(static_cast<int>(std::lround(v * 127.0f))))
                                                      : (ps ? valueReadout(*ps, v) : juce::String("--"));
             text(x, y + 78, ro);
@@ -1221,15 +1250,24 @@ void ExpanderEditor::paint(juce::Graphics& g) {
     const int ty = kMainH - 20;
     hline(0, ty - 2, kVW);
     text(3, ty, "TRK" + juce::String(selectedTrack_ + 1));
-    bar(33, ty, 60, 10, engine_.trackPeak(selectedTrack_));
-    text(99, ty, "MST");
-    bar(129, ty, 60, 10, engine_.masterPeak());
-    text(195, ty, "GR");
-    bar(219, ty, 45, 10, engine_.compGainReduction() / 100.0f);
-    text(270, ty, noteFlash_ > 0.4f ? "NOTE" : "---");
-    text(309, ty, "NT" + juce::String(nn));
-    text(357, ty, "CC" + juce::String(cc));
-    text(405, ty, prof.stereoTracks ? "ST" : "MO");
+    bar(29, ty, 54, 10, engine_.trackPeak(selectedTrack_));
+    text(87, ty, "MST");
+    bar(108, ty, 54, 10, engine_.masterPeak());
+    text(166, ty, "GR");
+    bar(181, ty, 38, 10, engine_.compGainReduction() / 100.0f);
+    if (bpmEditing_) {
+        chamfer(223, ty - 2, 56, 13);
+        for (int yy = ty - 1; yy < ty + 10; ++yy) hline(224, yy, 54);
+        textInv(227, ty + 1, "BPM:" + (bpmInput_.isEmpty() ? juce::String("_") : bpmInput_));
+    } else {
+        chamfer(223, ty - 2, 56, 13);
+        text(227, ty + 1, g_midiClock.isActiveNow() ? ("CLK:" + juce::String(static_cast<int>(std::lround(g_midiClock.bpm.load(std::memory_order_relaxed))))) : ("BPM:" + juce::String(static_cast<int>(std::lround(session_.delayBpm)))));
+    }
+    addHit(223, ty - 2, 56, 13, H_BPM, 0);
+    text(283, ty, noteFlash_ > 0.4f ? "NOTE" : "---");
+    text(313, ty, "NT" + juce::String(nn));
+    text(361, ty, "CC" + juce::String(cc));
+    text(408, ty, prof.stereoTracks ? "ST" : "MO");
     text(435, ty, "<" + juce::String(selectedTrack_ + 1) + ">");
     addHit(432, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 15) % 16);
     addHit(459, ty - 1, 18, 13, H_TRACK, (selectedTrack_ + 1) % 16);
@@ -1289,7 +1327,8 @@ void ExpanderEditor::paint(juce::Graphics& g) {
         };
         struct HRow { const char* key; const char* desc; };
         static const HRow rows[] = {
-            {"[ F1-F6 ]", "TABS (F1-F5) / PERF (F6)"},
+            {"[ F1-F6 ]", "TABS (TRACKS..SEQ)"},
+            {"[ F7 ]", "PERFORMANCE MODE"},
             {"[ 1 - 8 ]", "SELECT TRACK (2x = 9-16)"},
             {"[ ARROWS ]", "NAVIGATE GRID / TABS"},
             {"[ TAB ]", "CYCLE TABS (Q / E)"},
