@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Expander VERSION 0.8.5 LANGUAGES C CXX)
+project(Expander VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,7 @@ include(FetchContent)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        master
+    GIT_TAG        8.0.18-security
 )
 FetchContent_MakeAvailable(JUCE)
 
