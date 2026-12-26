@@ -380,6 +380,6 @@ add_test(NAME expander_juce_test COMMAND expander_juce_test)
 # Reserve 8MB for the MSVC executables, matching Linux/macOS.
 if(MSVC)
     foreach(_tgt Expander expander_tests expander_juce_test)
-        target_link_options(${_tgt} PRIVATE /STACK:8388608)
+        target_link_options(${_tgt} PRIVATE /STACK:33554432)
     endforeach()
 endif()

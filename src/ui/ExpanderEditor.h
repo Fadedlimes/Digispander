@@ -370,7 +370,7 @@ private:
     bool perfMode_ = false;
     bool perfRunning_ = false;
     PerformanceSet perfSet_;
-    std::array<Session, 16> perfPreloaded_;
+    std::vector<Session> perfPreloaded_{16};
     std::array<bool, 16> perfHasPreload_{};
     int perfCursor_ = 0;
     int perfActiveSlot_ = -1;
