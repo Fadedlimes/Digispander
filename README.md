@@ -1,6 +1,7 @@
 # Digispander
 
-<img width="962" height="913" alt="Digispander Screenshot" src="https://github.com/user-attachments/assets/1de19ded-40c3-4ca1-8ee5-0468dad475ac" />
+<img width="960" height="720" alt="main_theme_1 " src="https://github.com/user-attachments/assets/681c8227-fa1f-4b71-ac16-aaa5be26de4e" />
+
 
 Digispander is a standalone, open-source 16-track groovebox — complete with 16 internal synth/drum engines, a polyphonic per-track piano roll sequencer, a standalone master BPM clock, project management, a 4x4 clip-launching performance mode, full FX/master bus, and 24-bit WAV recording — with no external MIDI controller or clock required. It also pairs 1:1 over multitrack USB audio and USB MIDI as a hardware expander for the Elektron Digitakt II, Digitakt I, Syntakt, Digitone, and compatible grooveboxes across Linux, macOS, and Windows.
 
